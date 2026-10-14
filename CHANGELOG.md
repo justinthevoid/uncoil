@@ -66,6 +66,13 @@ may change config and device-file formats; such changes are called out under **C
 
 ### Fixed
 
+- **A device that missed the switch to custom frames is prepared again.** Preparing a device sends the
+  custom-frame effect once, but its answer was never checked, and the one reply it read came 2 ms after the
+  request, when the device may still show the previous command's "ok". A lost or busy effect left the device
+  on its onboard lighting while frames streamed to it, until the next wake or config edit. Preparing now waits
+  for the device's answer to that command (a few short reads, about 10 ms wired) and, when it was not
+  processed (new, busy, no answer), tries again once a second. A device that refuses the effect still opens,
+  as before. Not seen failing on the maintainer's PC; found in review.
 - **Live OpenRGB no longer runs beside a second OpenRGB.** OpenRGB's own Windows service runs in session 0,
   where the task's "close OpenRGB in this session" never reached it, so uncoil started a second server on the
   same port and could end up driving the service's, which had every detector on (the iCUE Link hub left to

@@ -128,10 +128,17 @@ impl LiveDevice {
             return Ok(reply.status);
         }
         let st = self.ask(&proto::set_device_mode(tid, DeviceMode::Normal))?;
-        if st == Status::Ok {
-            self.ask(&proto::effect_custom_frame(tid))?;
+        if st != Status::Ok {
+            return Ok(st);
         }
-        Ok(st)
+        // every device sends the custom-frame effect once (`custom_mode_once`), so one that was not processed
+        // would leave the device on its onboard lighting while frames stream: report that so the caller
+        // prepares again. A refusal (fail, unsupported) was never checked before; it still is not, so a device
+        // that refuses the effect but takes frames keeps working.
+        match self.ask(&proto::effect_custom_frame(tid))? {
+            st @ (Status::New | Status::Busy | Status::Timeout) => Ok(st),
+            _ => Ok(Status::Ok),
+        }
     }
 
     /// The endpoint's default transaction id. Every report goes out with the id its command group needs
@@ -145,7 +152,8 @@ impl LiveDevice {
         self.endpoint.reply_wait_us.map_or(default, |us| Duration::from_micros(us as u64))
     }
 
-    /// Send a report and read the device's reply status (under the Razer device lock).
+    /// Send a report once and return the status of the device's answer to it (under the Razer device lock).
+    /// See [`settle`]: `New` when nothing answered in time, so the caller tries again later.
     pub fn ask(&mut self, r: &Report) -> Result<Status> {
         let def = self.def.clone();
         guard::razer().for_command(&def.name, || self.ask_unlocked(r))
@@ -153,11 +161,16 @@ impl LiveDevice {
 
     fn ask_unlocked(&mut self, r: &Report) -> Result<Status> {
         self.dev.send_feature_report(&self.endpoint.wire(r))?;
-        sleep(self.reply_wait(Duration::from_millis(2)));
-        let mut buf = [0u8; WIRE_LEN];
-        buf[0] = self.endpoint.report_id;
-        self.dev.get_feature_report(&mut buf)?;
-        Ok(proto::reply_status(&buf))
+        let first = self.reply_wait(Duration::from_millis(2));
+        let (dev, report_id) = (&self.dev, self.endpoint.report_id);
+        settle(r, ASK_READS, &mut self.busy_retries, |read| {
+            // the reply wait counts from the request; after it, poll briefly
+            sleep(if read == 0 { first } else { ASK_POLL });
+            let mut buf = [0u8; WIRE_LEN];
+            buf[0] = report_id;
+            dev.get_feature_report(&mut buf)?;
+            Ok(buf)
+        })
     }
 
     /// Send a report the way this device needs it: fire-and-forget, or acknowledged with busy-retry. The
@@ -259,6 +272,40 @@ impl LiveDevice {
     }
 }
 
+/// Reads [`LiveDevice::ask`] makes before giving up, without resending: the reply wait, then [`ASK_POLL`]
+/// between reads. The whole exchange holds the shared device lock, which OpenRGB waits about 25 ms for: about
+/// 10 ms wired, the reply wait plus 6 ms on a wireless receiver.
+const ASK_READS: u64 = 4;
+const ASK_POLL: Duration = Duration::from_millis(2);
+
+/// Read up to `reads` replies (`read(n)` waits and returns the n-th) and return the status of the first one
+/// that answers `r` and is no longer `new`. Right after a request the device may still show the previous
+/// command's reply (docs/PROTOCOL.md), so a reply to another command is never taken for this one's answer.
+/// `Busy` comes back at once: re-reading may only see it again, and the caller's next try sends the request
+/// again. `New` if nothing answered `r` in time.
+fn settle(
+    r: &Report,
+    reads: u64,
+    busy_retries: &mut u64,
+    mut read: impl FnMut(u64) -> Result<[u8; WIRE_LEN]>,
+) -> Result<Status> {
+    for n in 0..reads {
+        let Some(reply) = Reply::parse(&read(n)?) else { continue };
+        if !reply.answers(r) {
+            continue;
+        }
+        match reply.status {
+            Status::New => *busy_retries += 1,
+            Status::Busy => {
+                *busy_retries += 1;
+                return Ok(Status::Busy);
+            }
+            st => return Ok(st),
+        }
+    }
+    Ok(Status::New)
+}
+
 impl Transport for LiveDevice {
     fn query(&mut self, request: &Report) -> anyhow::Result<Reply> {
         LiveDevice::query(self, request)
@@ -279,5 +326,52 @@ mod tests {
         assert_ne!(interface_key(&col1), interface_key(&other));
         let odd = CString::new("some-other-path").unwrap();
         assert_eq!(interface_key(&odd), "some-other-path");
+    }
+
+    /// A reply buffer answering `r` with `status`.
+    fn reply(r: &Report, status: Status) -> [u8; WIRE_LEN] {
+        let raw = [0u8; proto::MAX_ARGS];
+        Reply { status, transaction_id: r.transaction_id, size: 0, class: r.class, id: r.id, raw }.to_wire()
+    }
+
+    /// Feed `settle` these buffers in order; returns (status, busy retries, reads made).
+    fn settle_with(r: &Report, replies: &[[u8; WIRE_LEN]]) -> (Status, u64, u64) {
+        let (mut busy, mut reads) = (0, 0);
+        let st = settle(r, ASK_READS, &mut busy, |n| {
+            reads += 1;
+            Ok(replies[(n as usize).min(replies.len() - 1)])
+        })
+        .unwrap();
+        (st, busy, reads)
+    }
+
+    #[test]
+    fn ask_waits_past_the_previous_commands_reply_and_new() {
+        let mode = proto::set_device_mode(0x1F, DeviceMode::Normal);
+        let effect = proto::effect_custom_frame(0x1F);
+        let seen = [reply(&mode, Status::Ok), reply(&effect, Status::New), reply(&effect, Status::Ok)];
+        assert_eq!(settle_with(&effect, &seen), (Status::Ok, 1, 3));
+    }
+
+    #[test]
+    fn ask_never_takes_another_commands_ok_for_its_answer() {
+        let mode = proto::set_device_mode(0x1F, DeviceMode::Normal);
+        let effect = proto::effect_custom_frame(0x1F);
+        assert_eq!(settle_with(&effect, &[reply(&mode, Status::Ok)]), (Status::New, 0, ASK_READS));
+        // never processed in time: new, so prepare() is tried again
+        assert_eq!(settle_with(&effect, &[reply(&effect, Status::New)]), (Status::New, ASK_READS, ASK_READS));
+    }
+
+    #[test]
+    fn ask_returns_busy_at_once_for_a_resend() {
+        let effect = proto::effect_custom_frame(0x1F);
+        assert_eq!(settle_with(&effect, &[reply(&effect, Status::Busy)]), (Status::Busy, 1, 1));
+    }
+
+    #[test]
+    fn ask_returns_a_final_status_at_once() {
+        // the HyperSpeed dongle with its mouse on the cable: "not here yet", after one read
+        let mode = proto::set_device_mode(0x1F, DeviceMode::Normal);
+        assert_eq!(settle_with(&mode, &[reply(&mode, Status::Timeout)]), (Status::Timeout, 0, 1));
     }
 }

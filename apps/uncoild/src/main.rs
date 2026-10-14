@@ -44,6 +44,8 @@ use uncoil_hid::transport::{self, LiveDevice};
 const RESCAN: Duration = Duration::from_secs(5);
 const STATUS_EVERY: Duration = Duration::from_secs(2);
 const TICK: Duration = Duration::from_millis(33);
+/// How often a device whose prepare keeps failing is tried again (each try holds the shared device lock).
+const PREPARE_RETRY: Duration = Duration::from_secs(1);
 /// Windows' default timer resolution, the granularity of a channel's `recv_timeout`.
 const TIMER_TICK: Duration = Duration::from_millis(16);
 
@@ -378,10 +380,12 @@ fn spawn_renderer(shared: Arc<Shared>, mut dev: LiveDevice) {
             let mut hw_dark = false;
             // following the display with the firmware effect failed (logged once until it works again)
             let mut hw_failing = false;
-            // prepare again (after a wake, or when a firmware effect ends): tried every tick until the device
-            // answers ok, since a busy lock or a busy device only delays it; the first failure is logged
+            // prepare again (after a wake, or when a firmware effect ends): tried at once, then every
+            // PREPARE_RETRY until the device answers ok, since a busy lock or a busy device only delays it (and
+            // every try holds the lock other programs wait on); the first failure is logged
             let mut needs_prepare = false;
             let mut prepare_failing = false;
+            let mut last_prepare = Instant::now();
             let mut last_ping = Instant::now();
             let mut jobs_open = true;
             let mut gen = u32::MAX;
@@ -426,7 +430,8 @@ fn spawn_renderer(shared: Arc<Shared>, mut dev: LiveDevice) {
                         None => needs_prepare = true,
                     }
                 }
-                if needs_prepare && hw.is_none() {
+                if needs_prepare && hw.is_none() && (!prepare_failing || last_prepare.elapsed() >= PREPARE_RETRY) {
+                    last_prepare = Instant::now();
                     let res = dev.prepare();
                     if matches!(res, Ok(uncoil_core::proto::Status::Ok)) {
                         needs_prepare = false;
