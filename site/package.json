@@ -11,11 +11,11 @@
     "preview": "astro preview"
   },
   "dependencies": {
-    "@astrojs/markdown-remark": "^7.3.6",
-    "@astrojs/starlight": "^0.42.9",
+    "@astrojs/markdown-remark": "^7.3.10",
+    "@astrojs/starlight": "^0.43.2",
     "@fontsource-variable/fraunces": "^5.3.0",
-    "astro": "^7.4.7",
-    "sharp": "^0.35.5",
+    "astro": "^7.4.14",
+    "sharp": "^0.35.6",
     "smol-toml": "^1.9.1"
   },
   "devDependencies": {
