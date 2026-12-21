@@ -2,12 +2,15 @@ name: audit
 
 # RustSec advisories for the Cargo workspace, weekly and whenever the lockfile changes.
 
+# Moved to Fleet (.fleet/pipeline.toml) on 2026-12-21. To roll back, restore these triggers:
+# on:
+#   schedule:
+#     - cron: "17 6 * * 1"
+#   push:
+#     branches: [main]
+#     paths: ["Cargo.lock", "**/Cargo.toml"]
+#   workflow_dispatch:
 on:
-  schedule:
-    - cron: "17 6 * * 1"
-  push:
-    branches: [main]
-    paths: ["Cargo.lock", "**/Cargo.toml"]
   workflow_dispatch:
 
 permissions:
