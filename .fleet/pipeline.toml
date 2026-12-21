@@ -1,0 +1,126 @@
+# CI for uncoil, run by Fleet (Justin's self-hosted CI). Each job posts a GitHub check "fleet/<job>".
+# Moved from .github/workflows/ci.yml and audit.yml on 2026-12-21.
+version = 1
+
+# Daemon and pure crates. uncoil-gui (apps/uncoil/src-tauri) is excluded here because it
+# needs the front end built first; the gui job covers it.
+[[job]]
+name = "rust"
+runner = "windows"
+timeout = "60m"
+on = ["push:main", "pull_request"]
+# Build output goes to one persistent folder on the PC (stands in for Swatinem/rust-cache). The PC's
+# user cargo config adds an sccache wrapper the runner can't start and a per-checkout build-dir;
+# override both so builds match Actions and don't leave a folder per run.
+env = { CARGO_TERM_COLOR = "always", RUSTC_WRAPPER = "", CARGO_TARGET_DIR = "F:/.cache/fleet-pipeline/uncoil/target", CARGO_BUILD_BUILD_DIR = "F:/.cache/fleet-pipeline/uncoil/build" }
+
+[[job.step]]
+name = "fmt"
+run = "cargo fmt --all --check"
+
+[[job.step]]
+name = "clippy"
+run = "cargo clippy -p uncoil-core -p uncoil-hid -p uncoild -p uncoil-cli -p uncoil-openrgb --all-targets -- -D warnings"
+
+[[job.step]]
+name = "test"
+run = "cargo test -p uncoil-core -p uncoil-hid -p uncoild -p uncoil-cli -p uncoil-openrgb"
+
+# The release build (LTO, one codegen unit) is the slowest step, so pull requests skip it.
+[[job.step]]
+name = "release-build"
+run = "if ($env:FLEET_EVENT -eq 'push') { cargo build --release -p uncoild -p uncoil-cli } else { 'Skipped: release build runs on pushes only.' }"
+
+# Desktop app: SvelteKit front end, then the Tauri crate (package uncoil-gui) that embeds it.
+[[job]]
+name = "gui"
+runner = "windows"
+timeout = "60m"
+on = ["push:main", "pull_request"]
+# Build output goes to one persistent folder on the PC (stands in for Swatinem/rust-cache). The PC's
+# user cargo config adds an sccache wrapper the runner can't start and a per-checkout build-dir;
+# override both so builds match Actions and don't leave a folder per run.
+env = { CARGO_TERM_COLOR = "always", RUSTC_WRAPPER = "", CARGO_TARGET_DIR = "F:/.cache/fleet-pipeline/uncoil/target", CARGO_BUILD_BUILD_DIR = "F:/.cache/fleet-pipeline/uncoil/build" }
+
+[[job.step]]
+name = "install"
+dir = "apps/uncoil"
+run = "bun install --frozen-lockfile"
+
+# svelte-check: catches drift between src/lib/types.ts and the daemon's IPC types.
+[[job.step]]
+name = "check"
+dir = "apps/uncoil"
+run = "bun run check"
+
+[[job.step]]
+name = "build"
+dir = "apps/uncoil"
+run = "bun run build"
+
+[[job.step]]
+name = "clippy"
+run = "cargo clippy -p uncoil-gui --all-targets -- -D warnings"
+
+# Checks the browser mock (src/lib/mock) still matches the real desk layout.
+[[job.step]]
+name = "test"
+run = "cargo test -p uncoil-gui"
+
+# Marketing site and docs.
+[[job]]
+name = "site"
+runner = "linux"
+containerfile = ".fleet/site.Containerfile"
+timeout = "30m"
+on = ["push:main", "pull_request"]
+cache = ["/root/.bun/install/cache"]
+
+[[job.step]]
+name = "install"
+dir = "site"
+run = "bun install --frozen-lockfile"
+
+# The site imports the app's effect maths; the app's tsconfig extends SvelteKit's generated one.
+[[job.step]]
+name = "app-sync"
+dir = "apps/uncoil"
+run = "bun install --frozen-lockfile && bun x --no-install svelte-kit sync"
+
+[[job.step]]
+name = "build"
+dir = "site"
+run = "bun run build"
+
+# Device files: checks Rust's parser doesn't (matrix names vs layout names, key ids, unique product ids),
+# and that the experimental files are exactly what the generator produces.
+[[job]]
+name = "devices"
+runner = "linux"
+image = "docker.io/library/python:3.12.16-slim-trixie"
+timeout = "10m"
+on = ["push:main", "pull_request"]
+
+[[job.step]]
+name = "validate"
+run = "python3 tools/devices/validate.py"
+
+[[job.step]]
+name = "generated"
+run = "python3 tools/devices/gen_experimental.py --check"
+
+# RustSec advisories for the Cargo workspace, weekly and whenever the lockfile changes.
+[[job]]
+name = "audit"
+runner = "linux"
+containerfile = ".fleet/audit.Containerfile"
+timeout = "15m"
+on = ["schedule:17 6 * * 1", "push:main"]
+paths = ["Cargo.lock", "**/Cargo.toml"]
+
+# Both ignored advisories come in only through Tauri's Linux GTK stack, which is not built for Windows:
+# glib (RUSTSEC-2024-0429) and proc-macro-error, unmaintained (RUSTSEC-2024-0370), via glib-macros.
+# A new advisory fails the run.
+[[job.step]]
+name = "cargo-audit"
+run = "cargo audit --deny warnings --ignore RUSTSEC-2024-0429 --ignore RUSTSEC-2024-0370"
