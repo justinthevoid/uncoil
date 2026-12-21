@@ -9,8 +9,10 @@ name = "rust"
 runner = "windows"
 timeout = "60m"
 on = ["push:main", "pull_request"]
-# Persistent build cache on the PC (stands in for Swatinem/rust-cache).
-env = { CARGO_TERM_COLOR = "always", CARGO_TARGET_DIR = "F:/.cache/fleet-pipeline/uncoil/target" }
+# Build output goes to one persistent folder on the PC (stands in for Swatinem/rust-cache). The PC's
+# user cargo config adds an sccache wrapper the runner can't start and a per-checkout build-dir;
+# override both so builds match Actions and don't leave a folder per run.
+env = { CARGO_TERM_COLOR = "always", RUSTC_WRAPPER = "", CARGO_TARGET_DIR = "F:/.cache/fleet-pipeline/uncoil/target", CARGO_BUILD_BUILD_DIR = "F:/.cache/fleet-pipeline/uncoil/build" }
 
 [[job.step]]
 name = "fmt"
@@ -35,7 +37,10 @@ name = "gui"
 runner = "windows"
 timeout = "60m"
 on = ["push:main", "pull_request"]
-env = { CARGO_TERM_COLOR = "always", CARGO_TARGET_DIR = "F:/.cache/fleet-pipeline/uncoil/target" }
+# Build output goes to one persistent folder on the PC (stands in for Swatinem/rust-cache). The PC's
+# user cargo config adds an sccache wrapper the runner can't start and a per-checkout build-dir;
+# override both so builds match Actions and don't leave a folder per run.
+env = { CARGO_TERM_COLOR = "always", RUSTC_WRAPPER = "", CARGO_TARGET_DIR = "F:/.cache/fleet-pipeline/uncoil/target", CARGO_BUILD_BUILD_DIR = "F:/.cache/fleet-pipeline/uncoil/build" }
 
 [[job.step]]
 name = "install"
