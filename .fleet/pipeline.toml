@@ -81,6 +81,7 @@ containerfile = ".fleet/site.Containerfile"
 timeout = "30m"
 on = ["push:main", "pull_request"]
 cache = ["/root/.bun/install/cache"]
+memory_gib = 1
 
 [[job.step]]
 name = "install"
@@ -106,6 +107,7 @@ runner = "linux"
 image = "docker.io/library/python:3.12.16-slim-trixie"
 timeout = "10m"
 on = ["push:main", "pull_request"]
+memory_gib = 1
 
 [[job.step]]
 name = "validate"
@@ -123,6 +125,7 @@ containerfile = ".fleet/audit.Containerfile"
 timeout = "15m"
 on = ["schedule:17 6 * * 1", "push:main"]
 paths = ["Cargo.lock", "**/Cargo.toml"]
+memory_gib = 1
 
 # The three ignored advisories are one notice: zvariant, zvariant_derive and zbus_names are unmaintained
 # because they were merged into zbus 6. They come in only through zbus 5, which the newest stable Tauri
