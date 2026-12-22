@@ -37,7 +37,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ### Apache License 2.0
 
-Used by: dpi 0.1.2, tao 0.37.1
+Used by: dpi 0.1.2, tao 0.38.0
 
 ```text
 Apache License
@@ -326,7 +326,7 @@ limitations under the License.
 
 ### BSD 3-Clause "New" or "Revised" License
 
-Used by: alloc-no-stdlib 3.0.0, brotli 9.0.0
+Used by: alloc-no-stdlib 3.0.0, brotli 9.1.6
 
 ```text
 Copyright (c) 2016 Dropbox, Inc.
@@ -426,42 +426,7 @@ fn is_meta_character(c: char) -> bool {
 
 ### MIT License
 
-Used by: sha2 0.10.9
-
-```text
-Copyright (c) 2006-2009 Graydon Hoare
-Copyright (c) 2009-2013 Mozilla Foundation
-Copyright (c) 2016 Artyom Pavlov
-
-Permission is hereby granted, free of charge, to any
-person obtaining a copy of this software and associated
-documentation files (the "Software"), to deal in the
-Software without restriction, including without
-limitation the rights to use, copy, modify, merge,
-publish, distribute, sublicense, and/or sell copies of
-the Software, and to permit persons to whom the Software
-is furnished to do so, subject to the following
-conditions:
-
-The above copyright notice and this permission notice
-shall be included in all copies or substantial portions
-of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
-ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
-TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
-PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
-SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
-CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
-OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
-IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
-DEALINGS IN THE SOFTWARE.
-
-```
-
-### MIT License
-
-Used by: brotli 9.0.0
+Used by: brotli 9.1.6
 
 ```text
 Copyright (c) 2009, 2010, 2013-2016 by the Brotli Authors.
@@ -488,7 +453,7 @@ THE SOFTWARE.
 
 ### MIT License
 
-Used by: string_cache 0.9.0
+Used by: string_cache 0.11.0
 
 ```text
 Copyright (c) 2012-2013 Mozilla Foundation
@@ -521,7 +486,7 @@ DEALINGS IN THE SOFTWARE.
 
 ### MIT License
 
-Used by: form_urlencoded 1.2.2
+Used by: form_urlencoded 1.2.3
 
 ```text
 Copyright (c) 2013-2016 The rust-url developers
@@ -554,7 +519,7 @@ DEALINGS IN THE SOFTWARE.
 
 ### MIT License
 
-Used by: idna 1.1.0, percent-encoding 2.3.2, url 2.5.8
+Used by: idna 1.1.0, percent-encoding 2.3.2, url 2.5.9
 
 ```text
 Copyright (c) 2013-2025 The rust-url developers
@@ -587,7 +552,7 @@ DEALINGS IN THE SOFTWARE.
 
 ### MIT License
 
-Used by: cfg-if 1.0.5, socket2 0.6.5
+Used by: cfg-if 1.0.5, socket2 0.6.7
 
 ```text
 Copyright (c) 2014 Alex Crichton
@@ -620,7 +585,7 @@ DEALINGS IN THE SOFTWARE.
 
 ### MIT License
 
-Used by: mio 1.2.3
+Used by: mio 1.2.6
 
 ```text
 Copyright (c) 2014 Carl Lerche and other MIO contributors
@@ -647,7 +612,7 @@ THE SOFTWARE.
 
 ### MIT License
 
-Used by: mime 0.3.17
+Used by: mime 0.3.18
 
 ```text
 Copyright (c) 2014 Sean McArthur
@@ -675,7 +640,7 @@ THE SOFTWARE.
 
 ### MIT License
 
-Used by: bitflags 1.3.2, bitflags 2.13.2, glob 0.3.4, log 0.4.34, regex-automata 0.4.18, regex-syntax 0.8.11, regex 1.13.1
+Used by: bitflags 2.13.2, glob 0.3.4, log 0.4.35, regex-automata 0.4.19, regex-syntax 0.8.12, regex 1.13.2
 
 ```text
 Copyright (c) 2014 The Rust Project Developers
@@ -708,7 +673,7 @@ DEALINGS IN THE SOFTWARE.
 
 ### MIT License
 
-Used by: uuid 1.27.0
+Used by: uuid 1.29.3
 
 ```text
 Copyright (c) 2014 The Rust Project Developers
@@ -742,7 +707,7 @@ DEALINGS IN THE SOFTWARE.
 
 ### MIT License
 
-Used by: html5ever 0.39.0, markup5ever 0.39.0, web_atoms 0.2.6
+Used by: html5ever 0.40.1, markup5ever 0.40.0, web_atoms 0.3.0
 
 ```text
 Copyright (c) 2014 The html5ever Project Developers
@@ -775,7 +740,7 @@ DEALINGS IN THE SOFTWARE.
 
 ### MIT License
 
-Used by: flate2 1.1.10
+Used by: flate2 1.1.11
 
 ```text
 Copyright (c) 2014-2026 Alex Crichton
@@ -808,7 +773,7 @@ DEALINGS IN THE SOFTWARE.
 
 ### MIT License
 
-Used by: serde_with 3.24.0, serde_with_macros 3.24.0
+Used by: serde_with 3.25.0, serde_with_macros 3.25.0
 
 ```text
 Copyright (c) 2015
@@ -841,7 +806,7 @@ DEALINGS IN THE SOFTWARE.
 
 ### MIT License
 
-Used by: plist 1.10.1
+Used by: plist 1.11.0
 
 ```text
 Copyright (c) 2015 Edward Barnard
@@ -933,7 +898,7 @@ DEALINGS IN THE SOFTWARE.
 
 ### MIT License
 
-Used by: heck 0.5.0, unicode-segmentation 1.13.3
+Used by: heck 0.5.0, unicode-segmentation 1.14.0
 
 ```text
 Copyright (c) 2015 The Rust Project Developers
@@ -966,7 +931,7 @@ DEALINGS IN THE SOFTWARE.
 
 ### MIT License
 
-Used by: png 0.17.16, png 0.18.1
+Used by: png 0.18.1
 
 ```text
 Copyright (c) 2015 nwin
@@ -999,7 +964,7 @@ DEALINGS IN THE SOFTWARE.
 
 ### MIT License
 
-Used by: hashbrown 0.17.1
+Used by: hashbrown 0.17.2
 
 ```text
 Copyright (c) 2016 Amanieu d'Antras
@@ -1065,7 +1030,7 @@ DEALINGS IN THE SOFTWARE.
 
 ### MIT License
 
-Used by: indexmap 2.14.2
+Used by: indexmap 2.15.0
 
 ```text
 Copyright (c) 2016--2017
@@ -1098,7 +1063,7 @@ DEALINGS IN THE SOFTWARE.
 
 ### MIT License
 
-Used by: equivalent 1.0.2
+Used by: equivalent 1.0.3
 
 ```text
 Copyright (c) 2016--2023
@@ -1164,10 +1129,13 @@ DEALINGS IN THE SOFTWARE.
 
 ### MIT License
 
-Used by: digest 0.10.7
+Used by: sha2 0.11.3
 
 ```text
-Copyright (c) 2017 Artyom Pavlov
+Copyright (c) 2016-2026 The RustCrypto Project Developers
+Copyright (c) 2016 Artyom Pavlov
+Copyright (c) 2009-2013 Mozilla Foundation
+Copyright (c) 2006-2009 Graydon Hoare
 
 Permission is hereby granted, free of charge, to any
 person obtaining a copy of this software and associated
@@ -1288,7 +1256,7 @@ DEALINGS IN THE SOFTWARE.
 
 ### MIT License
 
-Used by: cookie 0.18.2
+Used by: cookie 0.18.4
 
 ```text
 Copyright (c) 2017 Sergio Benitez
@@ -1322,7 +1290,7 @@ DEALINGS IN THE SOFTWARE.
 
 ### MIT License
 
-Used by: http 1.5.0
+Used by: http 1.6.0
 
 ```text
 Copyright (c) 2017 http-rs authors
@@ -1355,7 +1323,41 @@ DEALINGS IN THE SOFTWARE.
 
 ### MIT License
 
-Used by: bytes 1.12.1
+Used by: digest 0.11.3
+
+```text
+Copyright (c) 2017-2025 RustCrypto Developers
+Copyright (c) 2017 Artyom Pavlov
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+
+```
+
+### MIT License
+
+Used by: bytes 1.12.2
 
 ```text
 Copyright (c) 2018 Carl Lerche
@@ -1388,43 +1390,10 @@ DEALINGS IN THE SOFTWARE.
 
 ### MIT License
 
-Used by: smallvec 1.16.2
+Used by: smallvec 1.16.7
 
 ```text
 Copyright (c) 2018 The Servo Project Developers
-
-Permission is hereby granted, free of charge, to any
-person obtaining a copy of this software and associated
-documentation files (the "Software"), to deal in the
-Software without restriction, including without
-limitation the rights to use, copy, modify, merge,
-publish, distribute, sublicense, and/or sell copies of
-the Software, and to permit persons to whom the Software
-is furnished to do so, subject to the following
-conditions:
-
-The above copyright notice and this permission notice
-shall be included in all copies or substantial portions
-of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
-ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
-TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
-PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
-SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
-CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
-OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
-IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
-DEALINGS IN THE SOFTWARE.
-
-```
-
-### MIT License
-
-Used by: block-buffer 0.10.4
-
-```text
-Copyright (c) 2018-2019 The RustCrypto Project Developers
 
 Permission is hereby granted, free of charge, to any
 person obtaining a copy of this software and associated
@@ -1476,6 +1445,39 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+```
+
+### MIT License
+
+Used by: block-buffer 0.12.3
+
+```text
+Copyright (c) 2018-2025 The RustCrypto Project Developers
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
 
 ```
 
@@ -1548,7 +1550,7 @@ DEALINGS IN THE SOFTWARE.
 
 ### MIT License
 
-Used by: getrandom 0.4.3
+Used by: getrandom 0.4.4
 
 ```text
 Copyright (c) 2018-2026 The rust-random Project Developers
@@ -1582,7 +1584,7 @@ DEALINGS IN THE SOFTWARE.
 
 ### MIT License
 
-Used by: tracing-attributes 0.1.31, tracing-core 0.1.36, tracing 0.1.44
+Used by: tracing-attributes 0.1.32, tracing-core 0.1.37, tracing 0.1.45
 
 ```text
 Copyright (c) 2019 Tokio Contributors
@@ -1648,40 +1650,7 @@ DEALINGS IN THE SOFTWARE.
 
 ### MIT License
 
-Used by: cpufeatures 0.2.17
-
-```text
-Copyright (c) 2020-2025 The RustCrypto Project Developers
-
-Permission is hereby granted, free of charge, to any
-person obtaining a copy of this software and associated
-documentation files (the "Software"), to deal in the
-Software without restriction, including without
-limitation the rights to use, copy, modify, merge,
-publish, distribute, sublicense, and/or sell copies of
-the Software, and to permit persons to whom the Software
-is furnished to do so, subject to the following
-conditions:
-
-The above copyright notice and this permission notice
-shall be included in all copies or substantial portions
-of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
-ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
-TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
-PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
-SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
-CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
-OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
-IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
-DEALINGS IN THE SOFTWARE.
-
-```
-
-### MIT License
-
-Used by: cpufeatures 0.3.1
+Used by: const-oid 0.10.3, cpufeatures 0.3.2
 
 ```text
 Copyright (c) 2020-2026 The RustCrypto Project Developers
@@ -1714,10 +1683,10 @@ DEALINGS IN THE SOFTWARE.
 
 ### MIT License
 
-Used by: crypto-common 0.1.7
+Used by: crypto-common 0.2.2
 
 ```text
-Copyright (c) 2021 RustCrypto Developers
+Copyright (c) 2021-2026 RustCrypto Developers
 
 Permission is hereby granted, free of charge, to any
 person obtaining a copy of this software and associated
@@ -1747,7 +1716,40 @@ DEALINGS IN THE SOFTWARE.
 
 ### MIT License
 
-Used by: powerfmt 0.2.0
+Used by: hybrid-array 0.4.16
+
+```text
+Copyright (c) 2022-2026 The RustCrypto Project Developers
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+
+```
+
+### MIT License
+
+Used by: powerfmt 0.2.1
 
 ```text
 Copyright (c) 2023 Jacob Pratt et al.
@@ -1774,7 +1776,7 @@ SOFTWARE.
 
 ### MIT License
 
-Used by: bit-set 0.8.0, bit-vec 0.8.0
+Used by: bit-set 0.11.1, bit-vec 0.10.2
 
 ```text
 Copyright (c) 2023 The Rust Project Developers
@@ -1807,7 +1809,7 @@ DEALINGS IN THE SOFTWARE.
 
 ### MIT License
 
-Used by: deranged 0.5.8
+Used by: deranged 0.5.9
 
 ```text
 Copyright (c) 2024 Jacob Pratt et al.
@@ -1834,7 +1836,7 @@ SOFTWARE.
 
 ### MIT License
 
-Used by: serde_spanned 1.1.1, toml 1.1.6+spec-1.1.0, toml_datetime 1.1.1+spec-1.1.0, toml_parser 1.1.3+spec-1.1.0, toml_writer 1.1.2+spec-1.1.0
+Used by: serde_spanned 1.1.3, toml 1.2.3+spec-1.1.0, toml_datetime 1.1.3+spec-1.1.0, toml_parser 1.1.7+spec-1.1.0, toml_writer 1.2.0+spec-1.1.0
 
 ```text
 Copyright (c) Individual contributors
@@ -1915,7 +1917,7 @@ SOFTWARE.
 
 ### MIT License
 
-Used by: libc 0.2.190
+Used by: libc 0.2.192
 
 ```text
 Copyright (c) The Rust Project Developers
@@ -2020,7 +2022,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ### MIT License
 
-Used by: rand 0.10.3
+Used by: rand 0.10.5
 
 ```text
 Copyright 2018 Developers of the Rand project
@@ -2054,35 +2056,7 @@ DEALINGS IN THE SOFTWARE.
 
 ### MIT License
 
-Used by: softbuffer 0.4.8
-
-```text
-Copyright 2022 Kirill Chibisov
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights to
-use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies
-of the Software, and to permit persons to whom the Software is furnished to do
-so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL
-THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-
-
-```
-
-### MIT License
-
-Used by: utf8_iter 1.0.4
+Used by: utf8_iter 1.1.0, utf_types 1.0.0
 
 ```text
 Copyright Mozilla Foundation
@@ -2115,7 +2089,7 @@ DEALINGS IN THE SOFTWARE.
 
 ### MIT License
 
-Used by: tauri-codegen 2.7.1, tauri-macros 2.7.1, tauri-runtime-wry 2.12.1, tauri-runtime 2.12.1, tauri-utils 2.10.1, tauri 2.12.2
+Used by: tauri-codegen 2.8.1, tauri-macros 2.8.1, tauri-runtime-wry 2.14.0, tauri-runtime 2.13.1, tauri-utils 2.11.1, tauri 2.13.1
 
 ```text
 MIT License
@@ -2173,7 +2147,7 @@ SOFTWARE.
 
 ### MIT License
 
-Used by: notify-rust 4.18.1
+Used by: notify-rust 4.19.1
 
 ```text
 MIT License
@@ -2202,7 +2176,7 @@ SOFTWARE.
 
 ### MIT License
 
-Used by: json-patch 4.2.0
+Used by: json-patch 5.0.0
 
 ```text
 MIT License
@@ -2289,7 +2263,7 @@ SOFTWARE.
 
 ### MIT License
 
-Used by: ico 0.5.0
+Used by: ico 0.6.0
 
 ```text
 MIT License
@@ -2318,7 +2292,7 @@ SOFTWARE.
 
 ### MIT License
 
-Used by: crc32fast 1.5.2
+Used by: crc32fast 1.5.6
 
 ```text
 MIT License
@@ -2463,7 +2437,7 @@ SOFTWARE.
 
 ### MIT License
 
-Used by: wry 0.57.0
+Used by: wry 0.58.2
 
 ```text
 MIT License
@@ -2550,7 +2524,7 @@ SOFTWARE.
 
 ### MIT License
 
-Used by: jsonptr 0.7.1
+Used by: jsonptr 0.8.2
 
 ```text
 MIT License
@@ -2579,7 +2553,7 @@ SOFTWARE.
 
 ### MIT License
 
-Used by: auto-launch 0.6.0
+Used by: auto-launch 0.6.1
 
 ```text
 MIT License
@@ -2608,7 +2582,7 @@ SOFTWARE.
 
 ### MIT License
 
-Used by: muda 0.20.0, tray-icon 0.25.1
+Used by: muda 0.22.3, tray-icon 0.27.0
 
 ```text
 MIT License
@@ -2637,7 +2611,7 @@ SOFTWARE.
 
 ### MIT License
 
-Used by: dom_query 0.28.0
+Used by: dom_query 0.30.1
 
 ```text
 MIT License
@@ -2700,7 +2674,7 @@ SOFTWARE.
 
 ### MIT License
 
-Used by: brotli-decompressor 6.0.1, dpi 0.1.2, tauri-plugin-autostart 2.7.0, tauri-plugin-notification 2.8.0, tauri-plugin-opener 2.7.2, tauri-plugin-single-instance 2.5.5, tauri-winrt-notification 0.8.1, webview2-com-macros 0.8.1, webview2-com-sys 0.39.1, webview2-com 0.39.1, windows-collections 0.3.2, windows-core 0.62.2, windows-future 0.3.2, windows-implement 0.60.2, windows-interface 0.59.3, windows-link 0.2.1, windows-numerics 0.3.1, windows-registry 0.6.1, windows-result 0.4.1, windows-strings 0.5.1, windows-sys 0.61.2, windows-threading 0.2.1, windows-version 0.1.7, windows 0.62.2
+Used by: brotli-decompressor 6.4.2, dpi 0.1.2, tauri-plugin-autostart 2.7.0, tauri-plugin-notification 2.8.1, tauri-plugin-opener 2.7.3, tauri-plugin-single-instance 2.5.5, tauri-winrt-notification 0.8.1, webview2-com-macros 0.8.1, webview2-com-sys 0.39.1, webview2-com 0.39.1, windows-collections 0.3.2, windows-core 0.62.2, windows-future 0.3.2, windows-implement 0.60.2, windows-interface 0.59.3, windows-link 0.101.0, windows-link 0.2.1, windows-numerics 0.3.1, windows-registry 0.6.1, windows-result 0.4.1, windows-strings 0.5.1, windows-sys 0.101.0, windows-sys 0.61.2, windows-threading 0.2.1, windows-version 0.1.7, windows 0.62.2
 
 ```text
 MIT License
@@ -2726,7 +2700,7 @@ USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ### MIT License
 
-Used by: tokio 1.53.1
+Used by: tokio 1.55.0
 
 ```text
 MIT License
@@ -2909,7 +2883,7 @@ SOFTWARE.
 
 ### MIT License
 
-Used by: rustc-hash 2.1.3
+Used by: rustc-hash 2.1.5
 
 ```text
 Permission is hereby granted, free of charge, to any
@@ -2939,7 +2913,7 @@ DEALINGS IN THE SOFTWARE.
 
 ### MIT License
 
-Used by: adler2 2.0.1, anyhow 1.0.104, camino 1.2.6, cargo-platform 0.1.9, cargo_metadata 0.19.2, displaydoc 0.2.7, dtoa 1.0.11, dyn-clone 1.0.20, erased-serde 0.4.10, fastrand 2.5.0, itoa 1.0.18, once_cell 1.21.4, pin-project-lite 0.2.17, proc-macro2 1.0.107, quote 1.0.47, semver 1.0.28, serde-untagged 0.1.9, serde 1.0.229, serde_core 1.0.229, serde_derive 1.0.229, serde_derive_internals 0.29.1, serde_json 1.0.154, serde_repr 0.1.21, servo_arc 0.4.3, syn 2.0.119, syn 3.0.6, thiserror-impl 2.0.21, thiserror 2.0.21, typeid 1.0.3, unicode-ident 1.0.26, zmij 1.0.23
+Used by: adler2 2.0.1, anyhow 1.0.105, camino 1.2.6, cargo-platform 0.3.3, cargo_metadata 0.23.1, displaydoc 0.2.7, dtoa 1.0.11, dyn-clone 1.0.20, erased-serde 0.4.12, fastrand 2.5.0, itoa 1.0.19, pin-project-lite 0.2.19, proc-macro2 1.0.107, quote 1.0.47, semver 1.0.28, serde-untagged 0.1.9, serde 1.0.230, serde_core 1.0.230, serde_derive 1.0.230, serde_derive_internals 0.29.1, serde_json 1.0.157, serde_repr 0.1.21, servo_arc 0.5.0, syn 2.0.119, syn 3.0.10, thiserror-impl 2.0.21, thiserror 2.0.21, typeid 1.0.3, unicode-ident 1.0.27, zmij 1.0.23
 
 ```text
 Permission is hereby granted, free of charge, to any
@@ -2970,7 +2944,7 @@ DEALINGS IN THE SOFTWARE.
 
 ### MIT License
 
-Used by: winnow 1.0.4
+Used by: winnow 1.0.5
 
 ```text
 Permission is hereby granted, free of charge, to any person obtaining
@@ -2996,7 +2970,7 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ### MIT License
 
-Used by: siphasher 1.0.4
+Used by: siphasher 1.0.5
 
 ```text
 Permission is hereby granted, free of charge, to any person obtaining a copy
@@ -3021,7 +2995,7 @@ SOFTWARE.
 
 ### MIT License
 
-Used by: ctor 1.0.13
+Used by: ctor 1.0.15
 
 ```text
 Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
@@ -3033,7 +3007,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 ### MIT License
 
-Used by: tracing-core 0.1.36
+Used by: tracing-core 0.1.37
 
 ```text
 The MIT License (MIT)
@@ -3091,7 +3065,7 @@ SOFTWARE.
 
 ### MIT License
 
-Used by: phf 0.13.1, phf_generator 0.13.1, phf_macros 0.13.1, phf_shared 0.13.1
+Used by: phf 0.14.0, phf_generator 0.14.0, phf_macros 0.14.0, phf_shared 0.14.0
 
 ```text
 The MIT License (MIT)
@@ -3119,36 +3093,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ### MIT License
 
-Used by: base64 0.22.1
-
-```text
-The MIT License (MIT)
-
-Copyright (c) 2015 Alice Maz
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in
-all copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
-THE SOFTWARE.
-
-```
-
-### MIT License
-
-Used by: aho-corasick 1.1.5, byteorder 1.5.0, memchr 2.8.3, walkdir 2.5.0
+Used by: aho-corasick 1.1.5, byteorder 1.5.1, memchr 2.8.4, walkdir 2.5.1
 
 ```text
 The MIT License (MIT)
@@ -3297,35 +3242,6 @@ THE SOFTWARE.
 
 ### MIT License
 
-Used by: os_info 3.15.0
-
-```text
-The MIT License (MIT)
-
-Copyright (c) 2017 Stanislav Tkach
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-
-```
-
-### MIT License
-
 Used by: crossbeam-channel 0.5.17, crossbeam-utils 0.8.23
 
 ```text
@@ -3390,7 +3306,7 @@ THE SOFTWARE.
 
 ### MIT License
 
-Used by: open 5.4.4
+Used by: open 5.4.5
 
 ```text
 The MIT License (MIT)
@@ -3419,34 +3335,6 @@ WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
 FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
 OTHER DEALINGS IN THE SOFTWARE.
 
-```
-
-### MIT License
-
-Used by: generic-array 0.14.7
-
-```text
-The MIT License (MIT)
-
-Copyright (c) 2015 Bartłomiej Kamiński
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
 ```
 
 ### Mozilla Public License 2.0
@@ -3832,7 +3720,7 @@ Exhibit B - "Incompatible With Secondary Licenses" Notice
 
 ### Mozilla Public License 2.0
 
-Used by: cssparser-macros 0.7.1, cssparser 0.37.0
+Used by: cssparser-macros 0.7.1, cssparser 0.38.0
 
 ```text
 Mozilla Public License Version 2.0
@@ -4213,7 +4101,7 @@ Exhibit B - "Incompatible With Secondary Licenses" Notice
 
 ### Mozilla Public License 2.0
 
-Used by: option-ext 0.2.0, selectors 0.38.0
+Used by: option-ext 0.2.0, selectors 0.41.0
 
 ```text
 Mozilla Public License Version 2.0
@@ -4594,7 +4482,7 @@ Exhibit B - "Incompatible With Secondary Licenses" Notice
 
 ### Unicode License v3
 
-Used by: unicode-ident 1.0.26
+Used by: unicode-ident 1.0.27
 
 ```text
 UNICODE LICENSE V3
@@ -4641,7 +4529,7 @@ authorization of the copyright holder.
 
 ### Unicode License v3
 
-Used by: icu_collections 2.3.0, icu_locale_core 2.3.0, icu_normalizer 2.3.0, icu_normalizer_data 2.3.0, icu_properties 2.3.0, icu_properties_data 2.3.0, icu_provider 2.3.1, litemap 0.8.3, potential_utf 0.1.6, tinystr 0.8.4, writeable 0.6.4, yoke-derive 0.8.4, yoke 0.8.3, zerofrom-derive 0.1.8, zerofrom 0.1.8, zerotrie 0.2.5, zerovec-derive 0.11.6, zerovec 0.11.8
+Used by: icu_collections 2.4.0, icu_locale_core 2.4.0, icu_normalizer 2.4.0, icu_normalizer_data 2.4.0, icu_properties 2.4.0, icu_properties_data 2.4.0, icu_provider 2.4.0, litemap 0.8.3, potential_utf 0.1.6, tinystr 0.8.5, writeable 0.6.4, yoke-derive 0.8.4, yoke 0.8.4, zerofrom-derive 0.1.8, zerofrom 0.1.8, zerotrie 0.2.5, zerovec-derive 0.11.7, zerovec 0.11.9
 
 ```text
 UNICODE LICENSE V3
