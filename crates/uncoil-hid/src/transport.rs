@@ -209,12 +209,8 @@ impl LiveDevice {
                 return Ok(false);
             }
         }
-        if !self.def.quirks.custom_mode_once
-            && guard::razer().for_frame(|| self.send(&proto::effect_custom_frame(tid)))?.is_none()
-        {
-            return Ok(false);
-        }
-        Ok(true)
+        Ok(self.def.quirks.custom_mode_once
+            || guard::razer().for_frame(|| self.send(&proto::effect_custom_frame(tid)))?.is_some())
     }
 
     /// Send a command and return the device's matching reply (feature commands: key maps, OLED, …).

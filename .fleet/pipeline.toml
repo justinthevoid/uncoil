@@ -1,6 +1,12 @@
 # CI for uncoil, run by Fleet (Justin's self-hosted CI). Each job posts a GitHub check "fleet/<job>".
-# Moved from .github/workflows/ci.yml and audit.yml on 2026-12-21.
+# Moved from .github/workflows/ci.yml, audit.yml and dependabot-automerge.yml on 2026-12-21.
 version = 1
+
+# Dependabot's pull requests merge once every Fleet job on their head commit passes.
+# A failing update stays open for a person to look at.
+[automerge]
+dependabot = true
+method = "squash"
 
 # Daemon and pure crates. uncoil-gui (apps/uncoil/src-tauri) is excluded here because it
 # needs the front end built first; the gui job covers it.
