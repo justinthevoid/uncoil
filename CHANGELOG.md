@@ -58,6 +58,11 @@ may change config and device-file formats; such changes are called out under **C
 
 - **`Kind::Other` default placement.** Soundbars and other `Kind::Other` devices without a saved placement
   now default centred above the keyboard, falling back to `(8.125, -3.0)` when no keyboard is on the desk.
+- **The desk shows only detected devices.** Disconnected hardware no longer appears as ghosts on the desk
+  preview, top tabs or Devices page, while saved desk positions in `config.json` are preserved and reapplied
+  when a device reconnects. Hot-plugging, unplugging or stopping `uncoild` now updates device tabs, the
+  Devices list and lighting targets live, returning cleanly to the Desk tab or Whole desk when the selected
+  device disconnects and showing an empty state when nothing is detected.
 - **Website:** a new landing page, "Uncoiling". The desk's 113 real LEDs start wound into the uncoil spiral,
   unwind onto their measured positions as you scroll, and the app's own traced device drawings draw themselves
   in before the wave switches on; the same points then carry the measured numbers, one field across the desk,

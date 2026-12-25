@@ -2,7 +2,7 @@
 	import { onMount, untrack, type Component } from 'svelte';
 	import { fade } from 'svelte/transition';
 	import { BatteryMedium, Bell, CircleDot, Cpu, X, Gauge, Info, Layers, Keyboard as KeyboardIcon, LayoutGrid, Lightbulb, Monitor, Mouse, Palette, RectangleHorizontal, Settings as SettingsIcon } from '@lucide/svelte';
-	import { app, deskSources, loadConfig, pollStatus, scheduleSave } from '#lib/state.svelte.ts';
+	import { app, connectedIds, deskSources, loadConfig, pollStatus, scheduleSave } from '#lib/state.svelte.ts';
 	import { daemon, getDesk, onConfigChanged } from '#lib/api.ts';
 	import { pipe, loadDevices, shortName } from '#lib/daemon.svelte.ts';
 	import { PAGES, type PageId } from '#lib/pages.ts';
@@ -62,11 +62,13 @@
 		return list;
 	}
 
+	const live = (id: string) => !!app.status?.devices.some((d) => d.id === id);
+
 	// Desk devices first (their order), then connected devices that have no place on the desk.
 	const tabs = $derived.by((): Tab[] => {
 		// Devices driven through OpenRGB sit on the desk but have no pages of their own (Devices lists them).
 		const list: Tab[] = desk.filter((d) => !d.id.startsWith('openrgb:')).map((d) => ({ id: d.id, name: d.name, kind: d.kind, desk: d, info: pipe.devices.find((p) => p.id === d.id) ?? null }));
-		for (const p of pipe.devices) if (!desk.some((d) => d.id === p.id)) list.push({ id: p.id, name: p.name, kind: p.kind, desk: null, info: p });
+		for (const p of pipe.devices) if (live(p.id) && !desk.some((d) => d.id === p.id)) list.push({ id: p.id, name: p.name, kind: p.kind, desk: null, info: p });
 		return list;
 	});
 	const entriesFor = (id: string) => {
@@ -95,7 +97,26 @@
 		if (!features.some((f) => f.id === feature)) feature = features[0].id;
 	});
 
-	const live = (id: string) => !!app.status?.devices.some((d) => d.id === id);
+	// If the currently open device tab disconnects, return cleanly to the Desk tab.
+	$effect(() => {
+		if (tab !== 'desk' && tab !== 'settings' && !device) openTab('desk');
+	});
+
+	// Keep pipe.devices in sync with hot-plug/unplug and daemon restarts.
+	const connKey = $derived(`${app.status ? '1' : '0'}:${connectedIds().join(',')}`);
+	$effect(() => {
+		connKey;
+		if (!app.statusKnown) return;
+		if (!app.status) {
+			pipe.devices = [];
+			pipe.loaded = true;
+			pipe.unreachable = true;
+			return;
+		}
+		untrack(() => {
+			loadDevices();
+		});
+	});
 
 	// The selected device's onboard profiles, for the rail note.
 	let profile = $state<{ id: string; info: ProfileInfo } | null>(null);
@@ -200,7 +221,6 @@
 				<button type="button" class="tab" aria-current={tab === d.id ? 'page' : undefined} title={exp ? `${EXPERIMENTAL}: ${EXPERIMENTAL_TEXT}` : undefined} onclick={() => openTab(d.id)}>
 					<Icon size={16} strokeWidth={1.75} /><span class="tab-name">{shortName(d.name)}</span>
 					<span class="dot" class:on={live(d.id)} class:unknown={!app.status} aria-label={!app.status ? 'Engine not running' : live(d.id) ? 'Connected' : 'Not connected'}></span>
-					{#if app.status && !live(d.id)}<span class="away">Not connected</span>{/if}
 				</button>
 			{/each}
 		</nav>
@@ -376,11 +396,6 @@
 		background: transparent;
 		box-shadow: inset 0 0 0 1px var(--color-ink-4);
 	}
-	.away {
-		color: var(--color-ink-4);
-		font-size: 12px;
-		font-weight: 400;
-	}
 	.right {
 		display: flex;
 		align-items: center;
@@ -529,7 +544,6 @@
 		display: none;
 	}
 	@media (max-width: 1180px) {
-		.away,
 		.long {
 			display: none;
 		}

@@ -405,6 +405,13 @@
 			<p class="arrange-hint">Drag devices to where they sit on your desk. Effects like the wave follow.</p>
 		{/if}
 	</div>
+{:else if app.statusKnown}
+	<div class="fit empty-stage">
+		<div class="empty">
+			<p class="empty-title">{app.status ? 'No devices detected' : 'Engine isn’t running'}</p>
+			<p class="empty-note">{app.status ? 'Connect a Razer device and it will appear on your desk automatically.' : 'Start uncoild to detect connected Razer devices.'}</p>
+		</div>
+	</div>
 {/if}
 
 <style>
@@ -589,5 +596,27 @@
 		font-size: 12px;
 		color: var(--color-ink-2);
 		pointer-events: none;
+	}
+	.empty-stage {
+		cursor: default;
+	}
+	.empty {
+		display: grid;
+		gap: 4px;
+		padding: 20px 24px;
+		border: var(--hair);
+		border-radius: var(--radius-lg);
+		background: var(--color-surface);
+		text-align: center;
+	}
+	.empty-title {
+		margin: 0;
+		color: var(--color-ink);
+		font-weight: 600;
+	}
+	.empty-note {
+		margin: 0;
+		color: var(--color-ink-3);
+		font-size: 12px;
 	}
 </style>

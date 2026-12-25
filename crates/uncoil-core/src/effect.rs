@@ -1329,7 +1329,9 @@ mod tests {
         use crate::config::Config;
         use serde_json::{json, Value};
         let defs = crate::device::builtin();
-        let desk = crate::layout::Desk::new(&defs, &Default::default(), |_| false);
+        let desk = crate::layout::Desk::new(&defs, &Default::default(), |id| {
+            matches!(id, "razer-blackwidow-v4-pro-75" | "razer-basilisk-v3-pro" | "razer-goliathus-chroma-extended")
+        });
         // a spread of LEDs over the three devices: corners, middle, underglow, mouse, mat
         let wanted = [
             ("razer-blackwidow-v4-pro-75", ["Escape", "W", "Left Shift", "Space", "Delete", "LU1", "RU5"].as_slice()),

@@ -68,6 +68,17 @@
 	}
 	onDestroy(() => tidy(config));
 
+	$effect(() => {
+		if (target.kind === 'devices') {
+			const live = new Set(preview.state.desk.map((d) => d.id));
+			const kept = target.ids.filter((id) => live.has(id));
+			if (kept.length === 0) target = { kind: 'desk' };
+			else if (kept.length !== target.ids.length) target = { kind: 'devices', ids: kept };
+		} else if (target.kind === 'lights' && preview.state.desk.length === 0) {
+			target = { kind: 'desk' };
+		}
+	});
+
 	const hasAny = (l: { mask: Mask }) => lightsOf(l.mask).length > 0;
 
 	// ---- the effect being edited -------------------------------------------------------------------
@@ -152,10 +163,12 @@
 					<span class="dot" class:follows={!own} style:background={swatchFor(effectOn(config, c.ids[0]))}></span>{c.label}
 				</button>
 			{/each}
-			<button type="button" class="chip" aria-pressed={target.kind === 'lights'} onclick={() => choose(target.kind === 'lights' ? { kind: 'desk' } : { kind: 'lights' })}>
-				<Paintbrush size={13} />Pick lights
-			</button>
-			<span class="hint zones-hint">Or click a device on the desk; Ctrl-click to choose several</span>
+			{#if preview.state.desk.length > 0}
+				<button type="button" class="chip" aria-pressed={target.kind === 'lights'} onclick={() => choose(target.kind === 'lights' ? { kind: 'desk' } : { kind: 'lights' })}>
+					<Paintbrush size={13} />Pick lights
+				</button>
+				<span class="hint zones-hint">Or click a device on the desk; Ctrl-click to choose several</span>
+			{/if}
 		</div>
 	{/if}
 

@@ -96,11 +96,12 @@ function status(): Status {
 
 /** The default desk moved as the config places it, plus OpenRGB's devices as the PC column left of the
  * keyboard (a rough port of uncoil_core::layout::{external_def, column_place}). */
-function mockDesk(config: Config | undefined, external: OpenRgbDevice[] = []): DeskDevice[] {
+function mockDesk(config: Config | undefined, connected?: string[], external: OpenRgbDevice[] = []): DeskDevice[] {
 	const placed = config?.desk ?? {};
 	const shift = (d: DeskDevice, dx: number, dy: number): DeskDevice =>
 		!dx && !dy ? d : { ...d, at: { x: d.at.x + dx, y: d.at.y + dy }, x: d.x + dx, y: d.y + dy, shapes: d.shapes.map((s) => ({ ...s, x: s.x + dx, y: s.y + dy })) };
-	const out = (desk as unknown as DeskDevice[]).map((d) => {
+	const baseDesk = (desk as unknown as DeskDevice[]).filter((d) => !connected || connected.includes(d.id));
+	const out = baseDesk.map((d) => {
 		const p = placed[d.id];
 		return p ? shift(d, p.x - d.at.x, p.y - d.at.y) : d;
 	});
@@ -137,10 +138,10 @@ export async function mockInvoke<T>(cmd: string, args: Record<string, unknown> =
 			stored = structuredClone(config!);
 			return undefined as T;
 		case 'get_desk':
-			return mockDesk(config, args.external as OpenRgbDevice[] | undefined) as T;
+			return mockDesk(config, args.connected as string[] | undefined, args.external as OpenRgbDevice[] | undefined) as T;
 		case 'preview_frame': {
 			const c = config!;
-			const devices = mockDesk(c, args.external as OpenRgbDevice[] | undefined);
+			const devices = mockDesk(c, args.connected as string[] | undefined, args.external as OpenRgbDevice[] | undefined);
 			const inputs = deskInputs(devices, (args.presses as PreviewPress[] | undefined) ?? [], (args.audio as number | undefined) ?? 0);
 			const at = frameWith(c.effect, args.t as number, c.saturation, c.brightness, inputs);
 			return devices.map((d) => d.shapes.map((s) => hex(at(d.id, s.name, s.x, s.y)))) as T;
