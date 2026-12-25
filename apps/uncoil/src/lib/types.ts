@@ -366,7 +366,7 @@ export interface PowerState {
 
 /** `scroll.get`. null = not supported or unreadable. `scroll.set` takes any of them plus `write: true`. */
 export interface ScrollState {
-	mode: 'tactile' | 'free_spin' | null;
+	mode: 'tactile' | 'free_spin' | 'precision_tactile' | null;
 	acceleration: boolean | null;
 	smart_reel: boolean | null;
 }

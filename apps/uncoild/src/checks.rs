@@ -249,7 +249,12 @@ fn check(t: &mut dyn Transport, def: &DeviceDef, tid: u8, f: Feature) -> Result<
             let mut state = scroll::ScrollState::default();
             let mut read = vec![];
             for setting in Setting::ALL.into_iter().filter(|x| s.has(*x)) {
-                let v = scroll::parse(&query_ok(t, &scroll::get(tid, setting)).map_err(e)?, setting).map_err(e)?;
+                let v = scroll::parse_for(
+                    &query_ok(t, &scroll::get_for(tid, setting, s.v2_mode)).map_err(e)?,
+                    setting,
+                    s.v2_mode,
+                )
+                .map_err(e)?;
                 state.apply(setting, v);
                 read.push(format!("{} {}", setting.name(), state.words(setting)));
             }

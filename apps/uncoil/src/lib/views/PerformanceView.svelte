@@ -167,7 +167,7 @@
 	}
 
 	// ---- scroll wheel ---------------------------------------------------------------------------------
-	type ScrollMode = 'tactile' | 'free_spin';
+	type ScrollMode = 'tactile' | 'free_spin' | 'precision_tactile';
 	let mode = $state<ScrollMode>('tactile');
 	let accel = $state(false);
 	let reel = $state(false);
@@ -188,14 +188,27 @@
 		return out;
 	});
 	const scrollDirty = $derived(Object.keys(scrollChanges).length > 0);
-	const MODES: { value: ScrollMode; label: string }[] = [
-		{ value: 'tactile', label: 'Tactile' },
-		{ value: 'free_spin', label: 'Free spin' }
-	];
+	const MODES = $derived<{ value: ScrollMode; label: string }[]>(
+		scroll?.mode === 'precision_tactile'
+			? [
+					{ value: 'tactile', label: 'Tactile' },
+					{ value: 'free_spin', label: 'Free spin' },
+					{ value: 'precision_tactile', label: 'Precision tactile' }
+				]
+			: [
+					{ value: 'tactile', label: 'Tactile' },
+					{ value: 'free_spin', label: 'Free spin' }
+				]
+	);
 	const onOff = (b: boolean) => (b ? 'on' : 'off');
+	function scrollModeWords(m: ScrollMode) {
+		if (m === 'tactile') return 'tactile';
+		if (m === 'precision_tactile') return 'precision tactile';
+		return 'free spin';
+	}
 	function scrollText(sc: ScrollState) {
 		const parts: string[] = [];
-		if (sc.mode !== null) parts.push(sc.mode === 'tactile' ? 'tactile' : 'free spin');
+		if (sc.mode !== null) parts.push(scrollModeWords(sc.mode));
 		if (sc.acceleration !== null) parts.push(`acceleration ${onOff(sc.acceleration)}`);
 		if (sc.smart_reel !== null) parts.push(`Smart Reel ${onOff(sc.smart_reel)}`);
 		return parts.join(', ') || 'nothing';

@@ -60,8 +60,8 @@ usage: uncoil [--json] [--pipe NAME] <command>
   power DEVICE                         battery, charging, sleep timer, low-battery warning
   power DEVICE [--idle SECONDS] [--low-battery PERCENT] --write
                                        store the sleep timer (60-900 s) / warning level (5-25 %)
-  scroll DEVICE                        scroll wheel: tactile or free spin, acceleration, Smart Reel
-  scroll DEVICE [tactile|free-spin] [--acceleration on|off] [--smart-reel on|off] --write
+  scroll DEVICE                        scroll wheel: tactile, free spin or precision tactile, acceleration, Smart Reel
+  scroll DEVICE [tactile|free-spin|precision-tactile] [--acceleration on|off] [--smart-reel on|off] --write
                                        store scroll wheel settings in the mouse
   info DEVICE                          firmware version; keyboards: layout and colour
   check DEVICE                         run the read-only checks now (experimental devices and
@@ -251,8 +251,8 @@ fn parse(argv: &[String]) -> Result<(Opts, Action)> {
         ["scroll", d, rest @ ..] => {
             let mode = match rest {
                 [] => None,
-                [m] => Some(ScrollMode::parse(m).ok_or_else(|| anyhow!("scroll mode is tactile or free-spin, not {m}"))?),
-                _ => bail!("usage: uncoil scroll DEVICE [tactile|free-spin] [--acceleration on|off] [--smart-reel on|off] --write"),
+                [m] => Some(ScrollMode::parse(m).ok_or_else(|| anyhow!("scroll mode is tactile, free-spin or precision-tactile, not {m}"))?),
+                _ => bail!("usage: uncoil scroll DEVICE [tactile|free-spin|precision-tactile] [--acceleration on|off] [--smart-reel on|off] --write"),
             };
             if mode.is_none() && o.acceleration.is_none() && o.smart_reel.is_none() {
                 call(d.to_string(), Command::ScrollGet)
@@ -886,6 +886,18 @@ mod tests {
             }
             other => panic!("{other:?}"),
         }
+        assert_eq!(
+            p("scroll mouse precision-tactile --write").unwrap().1,
+            Action::Call(
+                Some("mouse".into()),
+                Command::ScrollSet(ScrollSetArgs {
+                    mode: Some(ScrollMode::PrecisionTactile),
+                    acceleration: None,
+                    smart_reel: None,
+                    write: true
+                })
+            )
+        );
         assert!(p("scroll mouse wobbly").is_err());
         assert!(p("scroll mouse --acceleration maybe").is_err());
         assert!(p("scroll mouse tactile free-spin").is_err());

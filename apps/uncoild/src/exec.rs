@@ -503,7 +503,9 @@ fn read_scroll(t: &mut dyn Transport, def: &DeviceDef, tid: u8) -> ScrollState {
     let mut s = ScrollState::default();
     let Some(d) = &def.scroll else { return s };
     for setting in Setting::ALL.into_iter().filter(|x| d.has(*x)) {
-        if let Ok(v) = query_read(t, &scroll::get(tid, setting)).and_then(|r| scroll::parse(&r, setting)) {
+        if let Ok(v) = query_read(t, &scroll::get_for(tid, setting, d.v2_mode))
+            .and_then(|r| scroll::parse_for(&r, setting, d.v2_mode))
+        {
             s.apply(setting, v);
         }
     }
@@ -518,6 +520,9 @@ fn set_scroll(
     journal: &Journal,
 ) -> Result<Outcome> {
     let d = def.scroll.clone().unwrap_or_default();
+    if a.mode == Some(scroll::ScrollMode::PrecisionTactile) && !d.v2_mode {
+        return Err(not_supported(def, "precision tactile scroll mode"));
+    }
     let wanted: Vec<(Setting, u8)> = [
         (Setting::Mode, a.mode.map(|m| m.byte())),
         (Setting::Acceleration, a.acceleration.map(u8::from)),
@@ -549,7 +554,10 @@ fn set_scroll(
             .map(|&(s, v)| {
                 let mut after = before.clone();
                 after.apply(s, v);
-                (format!("{} {} -> {}", s.name(), before.words(s), after.words(s)), vec![scroll::set(tid, s, v)])
+                (
+                    format!("{} {} -> {}", s.name(), before.words(s), after.words(s)),
+                    vec![scroll::set_for(tid, s, v, d.v2_mode)],
+                )
             })
             .collect())
     };
