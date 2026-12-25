@@ -66,7 +66,7 @@ pub struct TransactionIds {
     /// Basilisk V3 Pro, Viper V2 Pro and Cobra Pro.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub low_battery: Option<u8>,
-    /// Scroll wheel settings (`02/14`, `02/16`, `02/17` and their gets).
+    /// Scroll wheel settings (`02/14`, `02/30`, `02/16`, `02/17` and their gets).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scroll: Option<u8>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -107,6 +107,9 @@ pub struct UsbEndpoint {
     pub alt_usages: Vec<[u16; 2]>,
     /// Default transaction id for every command.
     pub transaction_id: u8,
+    /// HID feature report id byte (0 for almost all Razer devices; 0x07 on Leviathan V2 / V2 X).
+    #[serde(default, skip_serializing_if = "is_zero_u8")]
+    pub report_id: u8,
     /// Wait this long before reading a reply (wireless receivers); the transport's own pauses otherwise.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reply_wait_us: Option<u32>,
@@ -120,9 +123,10 @@ impl UsbEndpoint {
         self.transaction_ids.get(CommandGroup::of(r)).unwrap_or(self.transaction_id)
     }
 
-    /// `r` on the wire with this endpoint's transaction id for it (the CRC does not cover the id).
+    /// `r` on the wire with this endpoint's report id and transaction id (the CRC does not cover either).
     pub fn wire(&self, r: &Report) -> [u8; WIRE_LEN] {
         let mut w = r.to_wire();
+        w[0] = self.report_id;
         w[2] = self.tid_for(r);
         w
     }
@@ -155,6 +159,10 @@ pub struct Quirks {
 
 fn yes() -> bool {
     true
+}
+
+fn is_zero_u8(v: &u8) -> bool {
+    *v == 0
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -239,7 +247,7 @@ pub struct PollRateDef {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ScrollDef {
-    /// Tactile / free spin (`02/14` / `02/94`).
+    /// Tactile / free spin (`02/14` / `02/94`, or `02/30` / `02/B0` when `v2_mode` is set).
     #[serde(default)]
     pub mode: bool,
     /// Scroll acceleration (`02/16` / `02/96`).
@@ -248,6 +256,9 @@ pub struct ScrollDef {
     /// Smart Reel (`02/17` / `02/97`).
     #[serde(default)]
     pub smart_reel: bool,
+    /// HyperScroll Tilt Wheel Gen-2: uses `02/30` / `02/B0` with precision tactile mode (2).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub v2_mode: bool,
 }
 
 impl ScrollDef {
@@ -852,7 +863,7 @@ mod tests {
         assert_eq!(m.power, Some(PowerDef { battery: true, idle: true, low_battery: true }));
         // supported device; DPI and poll rate are confirmed on it, power and scroll still wait for a check
         assert_eq!(m.unverified, vec![Feature::Power, Feature::Scroll]);
-        assert_eq!(m.scroll, Some(ScrollDef { mode: true, acceleration: true, smart_reel: true }));
+        assert_eq!(m.scroll, Some(ScrollDef { mode: true, acceleration: true, smart_reel: true, v2_mode: false }));
         assert!(m.needs_check(Feature::Scroll) && m.needs_check(Feature::Power));
         assert!(!m.needs_check(Feature::Dpi) && !m.needs_check(Feature::PollRate));
         assert!(!m.needs_check(Feature::Keymap));
@@ -929,7 +940,36 @@ mod tests {
         assert_eq!(e.tid_for(&crate::proto::effect_custom_frame(0)), 0x1F, "custom frame is the frame group");
         let w = e.wire(&perf::get_dpi(0x1F, DpiStorage::Nostore));
         assert_eq!(w[2], 0xFF);
+        assert_eq!(w[0], 0x00, "default report id is 0");
         assert_eq!(w[89], crate::proto::crc(&w[1..]), "the CRC does not cover the transaction id");
+        let mut e7 = e.clone();
+        e7.report_id = 0x07;
+        let w7 = e7.wire(&perf::get_dpi(0x1F, DpiStorage::Nostore));
+        assert_eq!(w7[0], 0x07);
+        assert_eq!(w7[2], 0xFF);
+        assert_eq!(w7[89], crate::proto::crc(&w7[1..]));
+    }
+
+    #[test]
+    fn report_id_and_v2_scroll_mode_parse() {
+        use crate::features::{performance as perf, scroll, scroll::Setting};
+        let plain = DeviceDef::from_toml(MINIMAL).unwrap();
+        assert_eq!(plain.usb[0].report_id, 0);
+        let with_rid = DeviceDef::from_toml(
+            &MINIMAL.replace("transaction_id = 0x1F", "transaction_id = 0x1F\n        report_id = 0x07"),
+        )
+        .unwrap();
+        assert_eq!(with_rid.usb[0].report_id, 0x07);
+        assert_eq!(with_rid.usb[0].wire(&perf::get_dpi(0x1F, DpiStorage::Nostore))[0], 0x07);
+
+        let v2_toml = MINIMAL
+            .replace("\"power\"]", "\"power\", \"scroll\"]")
+            .replace("power = 0x9F", "scroll = 0xFF")
+            .replace("[power]\n", "[scroll]\nmode = true\nv2_mode = true\n\n[power]\n");
+        let v2 = DeviceDef::from_toml(&v2_toml).unwrap();
+        assert_eq!(v2.scroll, Some(ScrollDef { mode: true, acceleration: false, smart_reel: false, v2_mode: true }));
+        assert_eq!(v2.usb[0].tid_for(&scroll::get_for(0x1F, Setting::Mode, true)), 0xFF);
+        assert_eq!(v2.usb[0].tid_for(&scroll::set_for(0x1F, Setting::Mode, 2, true)), 0xFF);
     }
 
     fn err(src: &str) -> String {

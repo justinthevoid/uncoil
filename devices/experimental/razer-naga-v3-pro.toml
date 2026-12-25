@@ -1,0 +1,91 @@
+# Razer Naga V3 Pro (experimental)
+#
+# Built from OpenRazer PR #2945, OpenRGB RazerDevices.cpp (naga_pro_v3), and live inspection of PID 0x00E7
+# (wired) and PID 0x00E8 (dongle): both use interface 3, usage page 0x01, usage 0x03, 90-byte feature report.
+# Live per-LED lighting and 8/8 read-only checks passed on both 0x00E7 (wired) and 0x00E8 (dongle) on
+# 2026-12-25; onboard writes remain gated while experimental.
+
+id = "razer-naga-v3-pro"
+name = "Razer Naga V3 Pro"
+kind = "mouse"
+vendor_id = 0x1532
+support = "experimental"
+features = ["lighting", "hw_effects", "keymap", "profiles", "dpi", "poll_rate", "power", "scroll"]
+
+[sources]
+openrazer = "PR #2945: RazerNagaV3ProWired (0x00E7), RazerNagaV3ProWireless (0x00E8), HyperScroll Gen-2 (02/30, 02/B0)"
+openrgb = "RazerDevices.cpp: naga_pro_v3_wired_device, naga_pro_v3_wireless_device (1x3 Logo, Scroll Wheel, Numpad)"
+
+[[usb]]
+product_id = 0x00E7
+connection = "wired"
+interface = 3
+usage_page = 0x01
+usage = 0x03
+transaction_id = 0x1F
+
+[[usb]]
+product_id = 0x00E8
+connection = "dongle"
+interface = 3
+usage_page = 0x01
+usage = 0x03
+transaction_id = 0x1F
+reply_wait_us = 99900   # OpenRazer PR #2945 RAZER_NAGA_V3_PRO_WAIT_US
+
+[quirks]
+ack_every_report = false
+custom_mode_once = true
+
+[matrix]
+rows = 1
+cols = 3
+names = [
+  ["Logo", "Scroll Wheel", "Numpad"],
+]
+
+[layout]
+type = "points"
+width = 2.8
+depth = 6.4
+points = [[0.0, 1.8], [0.0, -2.2], [-1.5, -0.6]]
+
+[hw_effects]
+led = 0x00
+effects = ["off", "static", "breathing", "spectrum", "reactive"]
+
+[dpi]
+min = 100
+max = 50000
+storage = "varstore"
+stages_max = 5
+
+[poll_rate]
+kind = "classic"
+rates = [125, 500, 1000]
+set_twice = false
+
+[power]
+battery = true
+idle = true
+low_battery = true
+
+[scroll]
+mode = true
+acceleration = true
+smart_reel = true
+v2_mode = true
+
+[keymap]
+get = 0x8C
+set = 0x0C
+layers = ["normal", "hypershift"]
+keys = [
+  { id = 1, name = "LEFT_CLICK", default = "button 1" },
+  { id = 2, name = "RIGHT_CLICK", default = "button 2" },
+  { id = 3, name = "WHEEL_CLICK", default = "button 3" },
+  { id = 4, name = "BACK", default = "button 4" },
+  { id = 5, name = "FORWARD", default = "button 5" },
+  { id = 9, name = "WHEEL_UP", default = "button 9" },
+  { id = 10, name = "WHEEL_DOWN", default = "button 10" },
+]

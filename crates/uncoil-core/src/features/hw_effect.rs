@@ -283,12 +283,13 @@ pub fn get_regions(tid: u8) -> Report {
     Report::sized(tid, 0x50, CLASS, GET_REGIONS, &[])
 }
 
-/// `0F/80` reply: 5-byte records `[led, ?, ?, rows, cols]`, terminated by led 0.
+/// `0F/80` reply: 5-byte records `[led, ?, ?, rows, cols]`, terminated by an empty record (led 0 with 0x0).
+/// Some devices (e.g. Leviathan V2 X) use whole-device LED id 0x00 with non-zero dimensions.
 pub fn parse_regions(reply: &Reply) -> Vec<Region> {
     let a = reply.args();
     (0..a.len() / 5)
         .map(|i| &a[i * 5..i * 5 + 5])
-        .take_while(|r| r[0] != 0)
+        .take_while(|r| r[0] != 0 || (r[3] != 0 && r[4] != 0))
         .map(|r| Region { led: r[0], rows: r[3], cols: r[4] })
         .collect()
 }
@@ -432,6 +433,9 @@ mod tests {
         let r = parse_regions(&mouse);
         assert_eq!(r.len(), 3);
         assert_eq!(r[2], Region { led: 10, rows: 1, cols: 11 });
+        // Leviathan V2 X (2026-12-25): whole-device LED id 0 with a 1x14 strip, followed by zero padding
+        let bar = reply(&[0, 0x32, 0x03, 1, 14, 0, 0, 0, 0, 0]);
+        assert_eq!(parse_regions(&bar), vec![Region { led: 0, rows: 1, cols: 14 }]);
     }
 
     #[test]

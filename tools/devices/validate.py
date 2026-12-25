@@ -103,6 +103,9 @@ def check(path: Path, d: dict, experimental: bool, keyids: dict, err) -> None:
                 e(f"{tag}: alt_usages entries are [page, usage] pairs")
             elif tuple(pair) == (u.get("usage_page"), u.get("usage")):
                 e(f"{tag}: alt_usages repeats the main usage")
+        if "report_id" in u:
+            if isinstance(u["report_id"], bool) or not (isinstance(u["report_id"], int) and 0 <= u["report_id"] <= 0xFF):
+                e(f"{tag}: report_id out of range")
         if "reply_wait_us" in u:
             if not (isinstance(u["reply_wait_us"], int) and 0 < u["reply_wait_us"] <= 100_000):
                 e(f"{tag}: reply_wait_us out of range")
@@ -163,8 +166,11 @@ def check(path: Path, d: dict, experimental: bool, keyids: dict, err) -> None:
             e("[power] with nothing in it")
     if "scroll" in d:
         p = d["scroll"]
-        if set(p) - {"mode", "acceleration", "smart_reel"}:
-            e(f"[scroll]: unknown keys {sorted(set(p) - {'mode', 'acceleration', 'smart_reel'})}")
+        allowed = {"mode", "acceleration", "smart_reel", "v2_mode"}
+        if set(p) - allowed:
+            e(f"[scroll]: unknown keys {sorted(set(p) - allowed)}")
+        if "v2_mode" in p and not isinstance(p["v2_mode"], bool):
+            e("[scroll]: v2_mode must be a boolean")
         if not any(p.get(k) for k in ("mode", "acceleration", "smart_reel")):
             e("[scroll] with nothing in it")
 

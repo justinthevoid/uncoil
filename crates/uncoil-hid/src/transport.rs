@@ -155,6 +155,7 @@ impl LiveDevice {
         self.dev.send_feature_report(&self.endpoint.wire(r))?;
         sleep(self.reply_wait(Duration::from_millis(2)));
         let mut buf = [0u8; WIRE_LEN];
+        buf[0] = self.endpoint.report_id;
         self.dev.get_feature_report(&mut buf)?;
         Ok(proto::reply_status(&buf))
     }
@@ -171,6 +172,7 @@ impl LiveDevice {
         for _ in 0..4 {
             self.dev.send_feature_report(&wire)?;
             sleep(self.reply_wait(Duration::from_millis(1)));
+            buf[0] = self.endpoint.report_id;
             self.dev.get_feature_report(&mut buf)?;
             match proto::reply_status(&buf) {
                 Status::Busy => {
@@ -233,6 +235,7 @@ impl LiveDevice {
             self.dev.send_feature_report(&wire)?;
             for read in 0..6u64 {
                 sleep(first + Duration::from_millis(2 * read + 4 * attempt));
+                buf[0] = self.endpoint.report_id;
                 self.dev.get_feature_report(&mut buf)?;
                 let reply = Reply::parse(&buf).context("short reply")?;
                 if !reply.answers(r) {

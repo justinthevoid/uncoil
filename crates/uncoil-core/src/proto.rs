@@ -218,7 +218,7 @@ pub enum CommandGroup {
     Power,
     /// `07/01`, `07/81`.
     LowBattery,
-    /// `02/14`, `02/94`, `02/16`, `02/96`, `02/17`, `02/97` (scroll wheel).
+    /// `02/14`, `02/94`, `02/30`, `02/B0`, `02/16`, `02/96`, `02/17`, `02/97` (scroll wheel).
     Scroll,
     /// `00/04`, `00/84`, `00/81`, `00/82`, `00/86`.
     Device,
@@ -233,7 +233,7 @@ impl CommandGroup {
             (0x0F, 0x02) if r.args.get(2) == Some(&0x08) => CommandGroup::Frame,
             (0x0F, _) => CommandGroup::Effect,
             (0x02, 0x0D | 0x8D | 0x0C | 0x8C | 0x84) => CommandGroup::Keymap,
-            (0x02, 0x14 | 0x94 | 0x16 | 0x96 | 0x17 | 0x97) => CommandGroup::Scroll,
+            (0x02, 0x14 | 0x94 | 0x30 | 0xB0 | 0x16 | 0x96 | 0x17 | 0x97) => CommandGroup::Scroll,
             (0x05, _) => CommandGroup::Profile,
             (0x04, 0x05 | 0x85 | 0x06 | 0x86) => CommandGroup::Dpi,
             (0x00, 0x05 | 0x85 | 0x40 | 0xC0) => CommandGroup::Poll,
@@ -343,6 +343,8 @@ mod tests {
         assert_eq!(G::of(&Report::new(1, 0x0F, 0x80, &[])), G::Effect);
         assert_eq!(G::of(&Report::new(1, 0x02, 0x8D, &[1, 26, 0])), G::Keymap);
         assert_eq!(G::of(&Report::new(1, 0x02, 0x14, &[1, 0])), G::Scroll, "scroll mode is not a key map command");
+        assert_eq!(G::of(&Report::new(1, 0x02, 0x30, &[1, 2])), G::Scroll);
+        assert_eq!(G::of(&Report::new(1, 0x02, 0xB0, &[1])), G::Scroll);
         assert_eq!(G::of(&Report::new(1, 0x02, 0x97, &[1])), G::Scroll);
         assert_eq!(G::of(&Report::new(1, 0x00, 0x86, &[])), G::Device);
         assert_eq!(G::of(&Report::new(1, 0x05, 0x81, &[])), G::Profile);
