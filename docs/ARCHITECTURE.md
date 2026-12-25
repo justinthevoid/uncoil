@@ -46,19 +46,19 @@ hand-off or the server itself.
 | `crates/uncoil-core/src/color.rs` | `Rgb`, the FastLED rainbow hue map | none |
 | `crates/uncoil-core/src/config.rs` | `Config` (`config.json`) and `Status` (`status.json`) | reads / writes those files |
 | `crates/uncoil-core/src/scancode.rs` | scan code to layout shape name (reactive effects) | none |
-| `crates/uncoil-hid/src/display.rs` | display power state (`GUID_CONSOLE_DISPLAY_STATE`) on a hidden window | Windows |
-| `crates/uncoil-hid/src/keys.rs`, `audio.rs` | key press listener (Raw Input), audio peak meter (WASAPI) | Windows input / audio |
+| `crates/uncoil-hid/src/display.rs` | display power state: `GUID_CONSOLE_DISPLAY_STATE` on a hidden window (Windows); IOKit power notifications plus `CGGetActiveDisplayList` / `CGDisplayIsAsleep` safety-net timer with `AtomicU32` root port (macOS) | Windows / macOS |
+| `crates/uncoil-hid/src/keys.rs`, `audio.rs`, `audio_macos.m` | key press listener (Windows Raw Input; macOS non-seizing `IOHIDManager` gated by `IOHIDCheckAccess`), audio peak meter (Windows WASAPI; macOS 14.2+ Core Audio Process Tap compiled via `build.rs` with `clang -arch <arch> -mmacosx-version-min=11.0`, scalar peak only, 5 s reopen throttle) | OS input / audio |
 | `apps/uncoild/src/inputs.rs` | press buffer (positions only), listener start/stop (desk geometry: `uncoil_core::layout::Desk`) | via `uncoil-hid` |
-| `crates/uncoil-hid/src/transport.rs` | `LiveDevice`: frames, quirks, and `query()` (send + matching reply, busy/new retry) implementing `Transport` | HID |
-| `crates/uncoil-hid/src/guard.rs` | the Razer device lock other programs share (`Global\RazerLinkReadWriteGuardMutex`), taken around every request and reply; see [Sharing devices](#sharing-devices-with-other-programs) | Windows mutex |
+| `crates/uncoil-hid/src/transport.rs` | `LiveDevice`: frames, quirks, and `query()` (send + matching reply, busy/new retry) implementing `Transport` | HID (`hidapi`, `macos-shared-device` on macOS) |
+| `crates/uncoil-hid/src/guard.rs` | the Razer device lock other programs share (`Global\RazerLinkReadWriteGuardMutex`), taken around every request and reply on Windows; no-op outside Windows (see [Sharing devices](#sharing-devices-with-other-programs)) | Windows mutex |
 | `crates/uncoil-openrgb` | a small OpenRGB SDK client: std only, blocking TCP, connects to `127.0.0.1` only; see [Live OpenRGB](#live-openrgb) | TCP (localhost) |
 | `apps/uncoild/src/main.rs` | main loop (config reload, display fade, rescan, conflict scan, status), one renderer thread per device; the control pipe doubles as the single-instance lock; `--fake`, `--openrgb-once` | everything above |
-| `apps/uncoild/src/log.rs`, `selfstat.rs` | the log (trimmed past 256 KB), the daemon's own memory / CPU / size | files |
-| `apps/uncoild/src/openrgb.rs` | the OpenRGB task's side: the hardware hand-off (targets from `openrgb.devices`, plain names only) or the live SDK server (`OpenRGB.json` merged and written, OpenRGB started on 127.0.0.1 in a kill-on-close job); `taskkill` scoped to the current session; OpenRGB given the admin-only `--config` folder `%ProgramData%\uncoil\openrgb` | process launch, one settings file |
+| `apps/uncoild/src/log.rs`, `selfstat.rs` | the log (trimmed past 256 KB, under `Config::state_dir()`), the daemon's own memory / CPU / size (Windows `GetProcessMemoryInfo`/`GetProcessTimes`; macOS `proc_pid_rusage`/`getrusage`) | files |
+| `apps/uncoild/src/openrgb.rs` | the OpenRGB task's side: the hardware hand-off (targets from `openrgb.devices`, plain names only) or the live SDK server (`OpenRGB.json` merged and written, OpenRGB started on 127.0.0.1 in a kill-on-close job); `taskkill` scoped to the current session on Windows (never force-killed on Unix/macOS); OpenRGB given the admin-only `--config` folder (`%ProgramData%\uncoil\openrgb` on Windows, `Config::state_dir()/openrgb` on Unix) | process launch, one settings file |
 | `apps/uncoild/src/openrgb_live.rs` | the daemon's live OpenRGB client thread: which OpenRGB devices to drive, their desk devices, a frame per tick, `status.openrgb` | via `uncoil-openrgb` |
-| `apps/uncoild/src/conflicts.rs` | other programs driving the same devices, by process image name (`status.conflicts`) | Toolhelp process snapshot |
-| `apps/uncoild/src/winsec.rs` | is the process elevated; redirection-safe writes to the daemon's own files under `%LOCALAPPDATA%\uncoil` when elevated; the admin-only folder check; system folder and session id | Windows security APIs |
-| `apps/uncoild/src/pipe.rs` | named-pipe server; closes connections idle for 5 minutes | pipe |
+| `apps/uncoild/src/conflicts.rs` | other programs driving the same devices, by process image name (`status.conflicts`); Toolhelp snapshot on Windows, `proc_listallpids` + `proc_pidpath` (fallback `proc_name`) on macOS | OS process list |
+| `apps/uncoild/src/winsec.rs` | is the process elevated; redirection-safe writes (`O_NOFOLLOW`, `nlink == 1` on Unix; reparse-point checks on Windows); the admin-only folder check (Administrators/SYSTEM on Windows; root-owned `mode & 0o022 == 0` on Unix); system folder and session id (Windows) | OS security APIs |
+| `apps/uncoild/src/pipe.rs` | control channel server: named pipe on Windows, Unix domain socket on Unix/macOS (`0o700` dir check, `O_NOFOLLOW` `flock`, `is_socket()` unlink guard, `0o600` socket, `getpeereid`/`SO_PEERCRED`); closes connections idle for 5 minutes | pipe / socket |
 | `apps/uncoild/src/control.rs` | request router, device registry, job queues | channels |
 | `apps/uncoild/src/exec.rs` | runs one command against any `Transport`; write gating, read-back, journal, left-click guard | via `Transport` |
 | `apps/uncoild/src/checks.rs` | read-only checks per feature, cached per connection; gate writes on experimental devices | via `Transport` |
@@ -198,8 +198,10 @@ logs each product id once, and publishes them as `status.unknown_devices` (`[{pr
 
 ## The control pipe
 
-`\\.\pipe\uncoil`. Only builds with the `fake` feature let `UNCOIL_PIPE` move it (development and tests);
-release builds ignore it. One JSON object per line each way:
+`\\.\pipe\uncoil` on Windows, or `~/Library/Application Support/uncoil/uncoil.sock` on macOS (falling back
+to `/tmp/uncoil-<uid>/uncoil.sock` if the path exceeds 95 bytes to fit `sockaddr_un.sun_path`). Only builds
+with the `fake` feature let `UNCOIL_PIPE` move it (development and tests); release builds ignore it. One
+JSON object per line each way:
 
 ```
 → {"id":1,"cmd":"keymap.get","device":"keyboard","args":{"key":"P","layer":"fn"}}
@@ -274,6 +276,23 @@ capped at 64 KB; a connection that sends no request for 5 minutes is closed. Cli
 the pipe with identification-level impersonation only, so the daemon can tell who is calling but cannot act
 as them, and refuse a server whose process does not run as the same user (`something else is serving the
 uncoil pipe`). They read replies up to 1 MB.
+
+On macOS and other Unix platforms, `pipe.rs` checks that the socket's parent directory is a real directory
+(not a symlink) owned by the current effective UID and tightens permissions to `0o700`, acquires an
+exclusive non-blocking `flock` on `<socket>.lock` (opened with `O_NOFOLLOW`, mode `0o600`), refuses to
+unlink an existing path unless `symlink_metadata` reports a socket, and sets the socket to `0o600`. Both
+server and client verify the peer effective UID via `getpeereid` (macOS/BSD) or `SO_PEERCRED` (Linux).
+
+## macOS helper bundle (`uncoild.app`)
+
+`scripts/install-launchagent.sh` wraps the release `uncoild` binary inside
+`~/Library/Application Support/uncoil/uncoild.app` with an `Info.plist` declaring
+`CFBundleIdentifier` (`io.github.justinthevoid.uncoil.daemon`), `LSUIElement = true`, and
+`NSAudioCaptureUsageDescription`, signs the bundle (using the local `"uncoil Local Signing"` identity
+created by `scripts/setup-macos-signing.sh` when present, else ad-hoc), installs symlinks at
+`~/.local/bin/uncoild` and the CLI at `~/.local/bin/uncoil`, and bootstraps a per-user LaunchAgent at
+`~/Library/LaunchAgents/io.github.justinthevoid.uncoil.daemon.plist`. Wrapping the daemon in an app bundle
+gives macOS TCC a stable identity for Input Monitoring and System Audio Recording Only permissions.
 
 ## Commands run between frames
 

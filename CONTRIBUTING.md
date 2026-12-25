@@ -18,16 +18,17 @@ By taking part you agree to the [Code of Conduct](CODE_OF_CONDUCT.md). Security 
 
 ## Development setup
 
-You need Windows 10/11 x64 for anything that touches hardware. The pure crates (`uncoil-core`) build and
-test anywhere Rust does.
+You need Windows 10/11 x64 or macOS 11+ (14.2+ for Audio meter) for anything that touches hardware. The
+pure crates (`uncoil-core`) build and test anywhere Rust does.
 
 | Tool | Version | For |
 |---|---|---|
-| [Rust](https://rustup.rs) | stable, 1.85+ (MSVC toolchain), with `clippy` and `rustfmt` | everything |
+| [Rust](https://rustup.rs) | stable, 1.85+ (MSVC on Windows; Apple Silicon or Intel on macOS), with `clippy` and `rustfmt` | everything |
 | Visual Studio Build Tools | "Desktop development with C++" | linking on Windows |
+| Xcode Command Line Tools | `xcode-select --install` (`clang`, `ar`) | compiling `audio_macos.m` and linking on macOS |
 | Node.js | 22 | desktop app |
 | [Bun](https://bun.sh) | 1.4.4 | desktop app |
-| WebView2 runtime | preinstalled on Windows 11 | desktop app |
+| WebView2 runtime | preinstalled on Windows 11 | desktop app (Windows) |
 | Python | 3.10+ with `hidapi`, `pillow`, `pynput` | reference tools only |
 
 The full Tauri list is at <https://v2.tauri.app/start/prerequisites/>.
@@ -56,6 +57,9 @@ tools/reference/           Python probes and log miners used for reverse enginee
 tools/art/                 device drawings traced from product photos; see tools/art/README.md
 scripts/install-task.ps1   installs the daemon as an unelevated logon task (-OpenRgb: elevated OpenRGB task,
                            hand-off or live server; -Elevated: fallback); uninstall-task.ps1 removes both tasks
+scripts/install-launchagent.sh
+                           macOS: wraps uncoild in uncoild.app, signs it, installs and starts the LaunchAgent
+                           (uninstall-launchagent.sh removes it; setup-macos-signing.sh creates a local cert)
 ```
 
 ### Everyday commands
@@ -99,6 +103,33 @@ installed copy (including the one in the tray) before `bun run tauri dev`.
 To run your build of the daemon instead of the installed one, stop the task first
 (`Stop-ScheduledTask uncoil; Stop-Process -Name uncoild`) and then run `target\release\uncoild.exe`. It
 logs to `%LOCALAPPDATA%\uncoil\uncoild.log`.
+
+#### macOS dev commands
+
+```bash
+cargo fmt --all
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test -p uncoil-core -p uncoil-hid -p uncoild -p uncoil-cli -p uncoil-openrgb
+cargo build --release -p uncoild -p uncoil-cli
+
+# fake daemon (uses /tmp/uncoil-$(id -u)/uncoil-fake.sock unless UNCOIL_PIPE is set)
+cargo run -p uncoild --features fake -- --fake
+target/release/uncoil --pipe "/tmp/uncoil-$(id -u)/uncoil-fake.sock" devices
+
+# desktop app (build front end first before compiling uncoil-gui)
+cd apps/uncoil && bun install --frozen-lockfile && bun run check && bun run build && cd ../..
+cargo test -p uncoil-gui
+cd apps/uncoil && bun run tauri:build:macos
+
+# install / uninstall the LaunchAgent (optional: run setup-macos-signing.sh once first)
+scripts/setup-macos-signing.sh
+scripts/install-launchagent.sh
+scripts/uninstall-launchagent.sh
+```
+
+The macOS daemon keeps its config, status, log and journal in `~/Library/Application Support/uncoil/`.
+Check `bash -n scripts/install-launchagent.sh scripts/uninstall-launchagent.sh scripts/setup-macos-signing.sh`
+after editing the macOS scripts.
 
 ## Code style
 

@@ -19,7 +19,7 @@ Please report privately. Do not open a public issue, discussion or pull request 
    [Security tab → Report a vulnerability](https://github.com/justinthevoid/uncoil/security/advisories/new).
 2. **Or email** <justin@justinthevoid.com> with "uncoil security" in the subject.
 
-Include the version or commit, your Windows version, the steps to reproduce, and what an attacker gains.
+Include the version or commit, your OS version (Windows or macOS), the steps to reproduce, and what an attacker gains.
 A proof of concept helps but isn't required. Don't include HID captures that contain your keystrokes.
 
 This is a one-maintainer project, so timelines are best effort: an acknowledgement within a week, an
@@ -29,8 +29,8 @@ be credited in the advisory unless you'd rather not be.
 ## Threat model and scope
 
 uncoil is a daemon that talks raw HID to peripherals, runs all day as the logged-in user and takes commands
-over a named pipe. By default it runs **unelevated**; two optional pieces run elevated. That is where the
-interesting bugs live.
+over a local control channel (a named pipe on Windows, a Unix domain socket on macOS). By default it runs
+**unelevated**; on Windows two optional pieces run elevated. That is where the interesting bugs live.
 
 ### Trust boundaries
 
@@ -57,20 +57,33 @@ interesting bugs live.
   whatever settings are there, writes a temporary file opened without following links and refused if it has
   other hard links, then renames it into place. Redirection attacks (junctions, symlinks, hard links) that
   still turn an elevated write into a write elsewhere are in scope.
-- **The control pipe.** The desktop app and the `uncoil` CLI talk to the daemon over `\\.\pipe\uncoil`
-  (newline-delimited JSON). Its security descriptor is `D:P(A;;GA;;;<user SID>)S:(ML;;NWNR;;;ME)`: full
-  access for the user the daemon runs as and nobody else, with a medium integrity label (no write up, no
-  read up) so that user's unelevated programs can still connect to an `-Elevated` daemon. Remote clients are
-  rejected (`PIPE_REJECT_REMOTE_CLIENTS`). The pipe is created with `FILE_FLAG_FIRST_PIPE_INSTANCE` and is
-  the daemon's single-instance lock: if anything already holds the name, `uncoild` logs it and exits before
-  opening a device. The daemon serves at most 8 clients, takes request lines up to 64 KB and closes a
-  connection that sends nothing for 5 minutes. Clients connect with identification-level impersonation only
-  (the daemon can tell who is calling but cannot act as them), refuse a server whose process does not run
-  as the same user, and accept replies up to 1 MB. Release builds ignore `UNCOIL_PIPE`; only builds with the
-  `fake` feature let it move the pipe. Note that any program running as you can connect, so it can do what
-  the CLI can, including writes to a device's memory (which need `"write": true`). Ways past the DACL,
-  parser bugs, and ways to reach something the documented commands don't allow are in scope. Details:
-  [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#who-may-talk-to-the-daemon).
+- **The control channel.**
+  - **Windows named pipe.** The desktop app and the `uncoil` CLI talk to the daemon over `\\.\pipe\uncoil`
+    (newline-delimited JSON). Its security descriptor is `D:P(A;;GA;;;<user SID>)S:(ML;;NWNR;;;ME)`: full
+    access for the user the daemon runs as and nobody else, with a medium integrity label (no write up, no
+    read up) so that user's unelevated programs can still connect to an `-Elevated` daemon. Remote clients are
+    rejected (`PIPE_REJECT_REMOTE_CLIENTS`). The pipe is created with `FILE_FLAG_FIRST_PIPE_INSTANCE` and is
+    the daemon's single-instance lock: if anything already holds the name, `uncoild` logs it and exits before
+    opening a device. Clients connect with identification-level impersonation only (the daemon can tell who
+    is calling but cannot act as them) and refuse a server whose process does not run as the same user.
+  - **macOS / Unix domain socket.** The daemon serves `~/Library/Application Support/uncoil/uncoil.sock` on
+    macOS (falling back to `/tmp/uncoil-<uid>/uncoil.sock` when the path exceeds 95 bytes so it fits
+    `sockaddr_un.sun_path`). Before binding, `pipe.rs` verifies the parent directory is a real directory (not
+    a symlink), is owned by the current effective UID, and restricts permissions to `0o700` (tightening if
+    group/other bits are set). It takes an exclusive non-blocking `flock` on `<socket>.lock` opened with
+    `O_NOFOLLOW` and mode `0o600` as the single-instance lock. Before unlinking an existing path it checks
+    `symlink_metadata` and refuses to remove anything that is not a socket. The bound socket is set to
+    `0o600`. Both server and client verify the peer effective UID matches via `getpeereid` on macOS/BSD (or
+    `SO_PEERCRED` on Linux). On Unix, `winsec.rs` checks `is_elevated` via `geteuid() == 0`, opens protected
+    files with `O_NOFOLLOW` and rejects `nlink > 1`, and requires `admin_only_dir` to be a real root-owned
+    directory not writable by group or others (`mode & 0o022 == 0`).
+  - **Shared limits.** The daemon serves at most 8 clients, takes request lines up to 64 KB and closes a
+    connection that sends nothing for 5 minutes. Clients accept replies up to 1 MB. Release builds ignore
+    `UNCOIL_PIPE`; only builds with the `fake` feature let it move the pipe/socket. Note that any program
+    running as you can connect, so it can do what the CLI can, including writes to a device's memory (which
+    need `"write": true`). Ways past the DACL or socket checks, parser bugs, and ways to reach something the
+    documented commands don't allow are in scope. Details:
+    [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#who-may-talk-to-the-daemon).
 - **Raw HID.** The daemon and the reference tools send feature reports to devices. Device files are
   validated before use: vendor id `0x1532` only, key map get/set pairs `0x8C`/`0x0C` or `0x8D`/`0x0D` only,
   known transaction ids, size limits on matrices, layouts and lists, ids of `[a-z0-9-]`, and names without
@@ -116,21 +129,31 @@ interesting bugs live.
 
 ### Key presses and audio level (reactive and audio effects)
 
-The reactive, ripple and audio meter effects read input from Windows. Because the daemon runs all day, these
+The reactive, ripple and audio meter effects read input from the OS. Because the daemon runs all day, these
 are held to hard rules, and any way around them is in scope:
 
 - **Key presses.** Only while the active config uses `reactive` or `ripple` (on its own or in an enabled
-  studio layer), `uncoild` registers for keyboard Raw Input (`RIDEV_INPUTSINK`, on a message-only window
-  in `crates/uncoil-hid/src/keys.rs`). Each event's scan code is turned into a desk position on the spot
+  studio layer), `uncoild` listens for keyboard events:
+  - On Windows, keyboard Raw Input (`RIDEV_INPUTSINK`, on a message-only window in
+    `crates/uncoil-hid/src/keys.rs`).
+  - On macOS, a non-seizing `IOHIDManager` (`kIOHIDOptionsTypeNone`) matching keyboard devices. It checks
+    `IOHIDCheckAccess(kIOHIDRequestTypeListenEvent)` first and returns `None` without prompting if Input
+    Monitoring permission has not been granted.
+  Each event's scan code (or HID usage mapped to a scan code) is turned into a desk position on the spot
   (`apps/uncoild/src/inputs.rs`) and then dropped. Which key was pressed is never logged, written to disk,
-  sent over the control pipe or kept as a sequence; memory holds at most 64 `(x, y, time)` entries from
+  sent over the control channel or kept as a sequence; memory holds at most 64 `(x, y, time)` entries from
   the last 5 seconds, and the whole buffer is overwritten with zeros when the listener stops. A position
   does map back to a key on your layout, so this short buffer is sensitive; it never leaves the daemon's
   memory. The log records only "key listener on", "off" or "unavailable". The listener is unregistered on
   the config reload that stops needing it.
-- **Audio.** Only while `audio_meter` is in use, the daemon reads the default playback device's peak level
-  (`IAudioMeterInformation::GetPeakValue`, one number 0..1) at frame rate. No audio samples are captured,
-  and nothing about audio is stored.
+- **Audio.** Only while `audio_meter` is in use, the daemon reads the system output peak level (0..1):
+  - On Windows, the default playback device's passive peak meter (`IAudioMeterInformation::GetPeakValue`).
+  - On macOS 14.2+, a private, unmuted Core Audio Process Tap (`AudioHardwareCreateProcessTap` in
+    `crates/uncoil-hid/src/audio_macos.m`), which requires macOS **System Audio Recording Only** consent
+    for `uncoild`. The real-time `IOProc` callback computes only a single scalar peak using a lock-free
+    atomic max and immediately discards every sample. Failed opens are throttled to once every 5 seconds.
+    Unit tests skip opening the system tap so test runs do not trigger a TCC prompt for the test runner.
+  No audio samples are retained, buffered, logged, stored, or sent anywhere.
 
 A change that logs key identities, keeps a key history, exposes presses outside the daemon, or keeps the
 listener running when no effect needs it is a security bug.

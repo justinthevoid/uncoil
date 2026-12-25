@@ -9,6 +9,28 @@ may change config and device-file formats; such changes are called out under **C
 
 ### Added
 
+- **macOS port.** `uncoild`, `uncoil` and the desktop app now build and run on macOS (macOS 11+; Audio meter
+  needs macOS 14.2+), using `hidapi`'s `macos-shared-device` feature:
+  - Config, status, log, journal and socket live in `~/Library/Application Support/uncoil`.
+  - Unix domain socket IPC replaces named pipes, with parent-directory symlink/owner/`0o700` checks, an
+    `O_NOFOLLOW` `flock` lock file, `is_socket()` verification before unlinking stale sockets, `0o600`
+    socket permissions, `getpeereid` / `SO_PEERCRED` peer UID verification, and a `/tmp/uncoil-<uid>/`
+    fallback when paths exceed 95 bytes (`sockaddr_un.sun_path`).
+  - macOS backends for Core Audio Process Taps (`audio_macos.m`, scalar peak only, 5 s reopen throttle,
+    arch-aware `clang` compilation via `build.rs`), IOKit/CoreGraphics multi-display sleep watching (using
+    `AtomicU32` for the root port), non-seizing `IOHIDManager` key listening (checks Input Monitoring
+    without prompting), full-path process detection via `proc_pidpath` in `conflicts.rs`, self-footprint
+    reporting via `proc_pid_rusage`/`getrusage`, and Unix symlink/hard-link/root-dir checks in `winsec.rs`.
+  - LaunchAgent and signing helpers: `scripts/install-launchagent.sh` (wraps `uncoild` in `uncoild.app`),
+    `scripts/uninstall-launchagent.sh`, and `scripts/setup-macos-signing.sh`.
+  - macOS desktop polish: `⌘` shortcuts and `Cmd-click` hints, menu bar left-click opens only the menu
+    (without also opening the window), menu bar copy in App Settings (including battery notifications),
+    hiding the Windows-only dimmed-brightness slider and idle `PC` rail entry on macOS, LaunchAgent setup
+    guidance when the engine isn't answering, privacy-permission notes for reactive/ripple/audio meter,
+    clarified Windows-measured Synapse label in About, and `apps/uncoil/src-tauri/tauri.macos.conf.json`
+    plus `bun run tauri:build:macos`.
+  - Added a `macos` CI job in `.github/workflows/ci.yml`, macOS targets in `scripts/notices/about.toml`,
+    and macOS documentation in `README.md`, `SECURITY.md`, `CONTRIBUTING.md` and `docs/ARCHITECTURE.md`.
 - **Leave a PC device to its own software.** On the app's PC page, choose a device and pick "Leave it to its
   own software" (it lands in `openrgb.live.exclude`; "Light it again" undoes it). Besides no longer sending it
   frames, uncoil's OpenRGB now turns off any detector whose name the exclusion matches and restarts, so
