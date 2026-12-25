@@ -3874,6 +3874,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "hidapi",
+ "libc",
  "serde",
  "serde_json",
  "uncoil-core",

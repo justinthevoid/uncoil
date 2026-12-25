@@ -119,8 +119,7 @@ impl JournalEntry {
 
 impl Journal {
     pub fn default_path() -> PathBuf {
-        let base = std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."));
-        base.join("uncoil").join("onboard-writes.jsonl")
+        uncoil_core::config::Config::state_dir().join("onboard-writes.jsonl")
     }
 
     /// Append `e` with `state`. A journal that cannot be written is logged, not fatal.

@@ -598,12 +598,19 @@ mod tests {
         assert!(!registry.is_connected(&def.id));
     }
 
-    #[cfg(windows)]
+    #[cfg(any(windows, unix))]
     #[test]
     fn full_stack_over_a_real_pipe() {
         use uncoil_core::features::keymap::Layer;
         use uncoil_core::ipc::{Client, KeyArgs};
+        #[cfg(windows)]
         let name = format!(r"\\.\pipe\uncoil-test-{}-fullstack", std::process::id());
+        #[cfg(unix)]
+        let name = std::env::temp_dir()
+            .join(format!("uncoil-t-{}", std::process::id()))
+            .join("fullstack.sock")
+            .to_string_lossy()
+            .into_owned();
         let c = Arc::new(control());
         crate::pipe::serve(&name, Arc::new(move |r| c.handle(r))).unwrap();
         let mut client = Client::connect_to(&name).unwrap();

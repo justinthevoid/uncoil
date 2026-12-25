@@ -55,12 +55,52 @@ fn cpu_seconds() -> f64 {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+fn private_bytes() -> u64 {
+    extern "C" {
+        fn proc_pid_rusage(pid: libc::c_int, flavor: libc::c_int, buffer: *mut libc::rusage_info_t) -> libc::c_int;
+    }
+    let mut info: libc::rusage_info_v4 = unsafe { std::mem::zeroed() };
+    let rc = unsafe {
+        proc_pid_rusage(libc::getpid(), libc::RUSAGE_INFO_V4, (&mut info as *mut libc::rusage_info_v4).cast())
+    };
+    if rc == 0 {
+        info.ri_phys_footprint
+    } else {
+        0
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn cpu_seconds() -> f64 {
+    let mut ru: libc::rusage = unsafe { std::mem::zeroed() };
+    if unsafe { libc::getrusage(libc::RUSAGE_SELF, &mut ru) } != 0 {
+        return 0.0;
+    }
+    let tv = |t: libc::timeval| t.tv_sec as f64 + t.tv_usec as f64 / 1e6;
+    tv(ru.ru_utime) + tv(ru.ru_stime)
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 fn private_bytes() -> u64 {
     0
 }
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "macos")))]
 fn cpu_seconds() -> f64 {
     0.0
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reports_nonzero_footprint() {
+        assert!(private_bytes() > 0);
+        let mut s = SelfStat::new();
+        let (mem, cpu) = s.sample();
+        assert!(mem > 0);
+        assert!(cpu >= 0.0);
+    }
 }
