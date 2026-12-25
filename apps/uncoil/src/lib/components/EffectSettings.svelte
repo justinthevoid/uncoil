@@ -8,6 +8,7 @@
 	import type { LayerEffect, Rgb } from '#lib/types.ts';
 
 	let { effect }: { effect: LayerEffect } = $props();
+	const isMac = typeof navigator !== 'undefined' && /Mac/i.test(navigator.userAgent);
 
 	// Speed on a log scale: reads evenly from a slow drift (60 s per cycle) to a quick cycle (2 s).
 	const SLOW = 60;
@@ -90,6 +91,9 @@
 		<GelPicker label="Colour" rainbow value={e.color} onchange={(c) => (e.color = c)} />
 		<Slider label="Fade" min={0.2} max={4} step={0.1} bind:value={e.fade_s} format={secs} ends={['Quick', 'Slow']} />
 		<p class="note">Lights the keys you press. While this effect is on, the engine listens for key presses and keeps only where on the keyboard each one was, never what you typed.</p>
+		{#if isMac}
+			<p class="note">On macOS, allow <b>Input Monitoring</b> for <code>uncoild</code> in System Settings → Privacy &amp; Security, then restart the engine.</p>
+		{/if}
 	{:else if effect.kind === 'ripple'}
 		{@const e = effect}
 		<GelPicker label="Colour" rainbow value={e.color} onchange={(c) => (e.color = c)} />
@@ -97,10 +101,16 @@
 		<Slider label="Ring width" min={0.5} max={6} step={0.5} bind:value={e.width} format={(v) => `${v} keys`} ends={['Thin', 'Wide']} />
 		<Slider label="Fade" min={0.3} max={4} step={0.1} bind:value={e.fade_s} format={secs} ends={['Quick', 'Slow']} />
 		<p class="note">Spreads from the keys you press. While this effect is on, the engine listens for key presses and keeps only where on the keyboard each one was, never what you typed.</p>
+		{#if isMac}
+			<p class="note">On macOS, allow <b>Input Monitoring</b> for <code>uncoild</code> in System Settings → Privacy &amp; Security, then restart the engine.</p>
+		{/if}
 	{:else if effect.kind === 'audio_meter'}
 		{@const e = effect}
 		<Slider label="Sensitivity" min={25} max={400} bind:value={() => Math.round(e.sensitivity * 100), (v) => (e.sensitivity = v / 100)} format={(v) => `${(v / 100).toFixed(2)}×`} ends={['Less', 'More']} />
-		<p class="note">Follows the volume level of whatever your PC is playing. Only the level is read, never the sound itself.</p>
+		<p class="note">Follows the volume level of whatever your computer is playing. Only the level is read, never the sound itself.</p>
+		{#if isMac}
+			<p class="note">On macOS 14.2+, allow <b>System Audio Recording Only</b> for <code>uncoild</code> in System Settings → Privacy &amp; Security, then restart the engine.</p>
+		{/if}
 	{:else}
 		<p class="note">Lights stay dark.</p>
 	{/if}
@@ -116,5 +126,13 @@
 		color: var(--color-ink-3);
 		font-size: 12px;
 		line-height: 1.5;
+	}
+	.note b {
+		color: var(--color-ink-2);
+		font-weight: 600;
+	}
+	.note code {
+		font-size: 11.5px;
+		color: var(--color-ink-2);
 	}
 </style>

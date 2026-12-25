@@ -104,7 +104,7 @@ fn get_app_settings(state: tauri::State<AppState>) -> AppSettings {
     state.settings.lock().map(|s| s.clone()).unwrap_or_default()
 }
 
-/// Save the app's preferences, and add or remove the start-with-Windows entry to match.
+/// Save the app's preferences, and add or remove the start-at-login entry to match.
 #[tauri::command]
 fn save_app_settings(
     app: tauri::AppHandle,
@@ -113,11 +113,11 @@ fn save_app_settings(
 ) -> Result<(), String> {
     use tauri_plugin_autostart::ManagerExt;
     let settings = settings.sanitized();
-    // the entry first, so app.json never claims a start-with-Windows entry that isn't there
+    // the entry first, so app.json never claims a start-at-login entry that isn't there
     let autostart = app.autolaunch();
     if autostart.is_enabled().ok() != Some(settings.start_in_tray) {
         let r = if settings.start_in_tray { autostart.enable() } else { autostart.disable() };
-        r.map_err(|e| format!("could not change the start-with-Windows entry: {e}"))?;
+        r.map_err(|e| format!("could not change the start-at-login entry: {e}"))?;
     }
     settings.save().map_err(|e| format!("could not save {}: {e}", AppSettings::path().display()))?;
     if let Ok(mut s) = state.settings.lock() {
@@ -188,9 +188,9 @@ impl DaemonFailure {
     }
 }
 
-/// The control pipe: `UNCOIL_PIPE` points the app at another daemon, e.g. `uncoild --fake` while developing.
+/// The control pipe / socket: `UNCOIL_PIPE` points the app at another daemon, e.g. `uncoild --fake` while developing.
 pub fn pipe_name() -> String {
-    std::env::var("UNCOIL_PIPE").unwrap_or_else(|_| ipc::PIPE_NAME.to_string())
+    std::env::var("UNCOIL_PIPE").unwrap_or_else(|_| ipc::default_pipe_name())
 }
 
 /// Forward one typed command to uncoild's control pipe (the same surface the `uncoil` CLI uses).
