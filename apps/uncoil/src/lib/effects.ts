@@ -26,7 +26,7 @@ export const EFFECTS: EffectInfo[] = [
 	{ kind: 'wheel', label: 'Wheel', note: 'A rainbow turning around the keyboard', make: () => ({ kind: 'wheel', period_s: 6, reverse: false, center: null }) },
 	{ kind: 'reactive', label: 'Reactive', note: 'Keys light up when you press them', needs: 'keys', make: () => ({ kind: 'reactive', color: null, fade_s: 1 }) },
 	{ kind: 'ripple', label: 'Ripple', note: 'Rings spread across the desk from each key you press', needs: 'keys', make: () => ({ kind: 'ripple', color: null, speed: 14, width: 2, fade_s: 1.5 }) },
-	{ kind: 'audio_meter', label: 'Audio meter', note: 'The desk fills with what your PC is playing', needs: 'audio', make: () => ({ kind: 'audio_meter', sensitivity: 1 }) },
+	{ kind: 'audio_meter', label: 'Audio meter', note: 'Fills with what your computer is playing', needs: 'audio', make: () => ({ kind: 'audio_meter', sensitivity: 1, origin: 'left', palette: 'meter', color: null, background: 'transparent', background_color: null }) },
 	{ kind: 'off', label: 'Off', note: 'Lights stay dark', make: () => ({ kind: 'off' }) }
 ];
 
@@ -95,8 +95,20 @@ export function swatchFor(e: LayerEffect): string {
 			const c = e.color ? toHex(e.color) : '#7ad3ff';
 			return `repeating-radial-gradient(circle at 50% 55%, ${c} 0 2px, transparent 3px 14px), #141414`;
 		}
-		case 'audio_meter':
-			return 'linear-gradient(90deg, #2bd94a 0%, #ffe600 45%, #ff3b2f 70%, #1a1a1a 70%)';
+		case 'audio_meter': {
+			const origin = e.origin ?? 'left';
+			const palette = e.palette ?? 'meter';
+			const c = toHex(e.color ?? [224, 163, 62]);
+			const bg = (e.background ?? 'transparent') === 'color' ? toHex(e.background_color ?? [38, 198, 218]) : '#1a1a1a';
+			if (origin === 'center') {
+				if (palette === 'single') return `linear-gradient(90deg, ${bg} 15%, ${c} 15% 85%, ${bg} 85%)`;
+				if (palette === 'rainbow') return `linear-gradient(90deg, ${bg} 15%, #ff0060 15%, #ff8a00 28%, #ffe600 38%, #2bd94a 50%, #ffe600 62%, #ff8a00 72%, #ff0060 85%, ${bg} 85%)`;
+				return `linear-gradient(90deg, ${bg} 15%, #ff3b2f 15%, #ffe600 30%, #2bd94a 50%, #ffe600 70%, #ff3b2f 85%, ${bg} 85%)`;
+			}
+			if (palette === 'single') return `linear-gradient(90deg, ${c} 0 70%, ${bg} 70%)`;
+			if (palette === 'rainbow') return `linear-gradient(90deg, #ff0000 0%, #ff8a00 20%, #ffe600 38%, #2bd94a 55%, #00b3ff 70%, ${bg} 70%)`;
+			return `linear-gradient(90deg, #2bd94a 0%, #ffe600 45%, #ff3b2f 70%, ${bg} 70%)`;
+		}
 		case 'off':
 			return 'var(--case)';
 	}

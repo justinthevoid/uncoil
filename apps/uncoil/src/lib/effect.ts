@@ -61,7 +61,10 @@ export interface Inputs {
 	presses?: PreviewPress[];
 	/** Audio peak level 0..1. */
 	audio?: number;
+	/** Desk bounds. */
 	bounds?: Bounds | null;
+	/** Per-device body bounds, so device-scoped Studio layers span those devices. */
+	deviceBounds?: Record<string, Bounds> | null;
 	keyboardCenter?: [number, number] | null;
 }
 
@@ -90,8 +93,32 @@ export const deskInputs = (desk: DeskDevice[], presses: PreviewPress[] = [], aud
 	presses,
 	audio,
 	bounds: deskBounds(desk),
+	deviceBounds: Object.fromEntries(desk.map((d) => [d.id, { minX: d.x, minY: d.y, maxX: d.x + d.w, maxY: d.y + d.h }])),
 	keyboardCenter: keyboardCenter(desk)
 });
+
+function maskBounds(mask: Mask, inputs: Inputs): Bounds | null | undefined {
+	const db = inputs.deviceBounds;
+	if (!db) return inputs.bounds;
+	if (mask.kind === 'devices') {
+		let acc: Bounds | null = null;
+		for (const id of mask.ids) {
+			const b = db[id];
+			if (!b) continue;
+			acc = acc
+				? {
+						minX: Math.min(acc.minX, b.minX),
+						minY: Math.min(acc.minY, b.minY),
+						maxX: Math.max(acc.maxX, b.maxX),
+						maxY: Math.max(acc.maxY, b.maxY)
+					}
+				: b;
+		}
+		return acc ?? inputs.bounds;
+	}
+	if (mask.kind === 'keys') return db[mask.device] ?? inputs.bounds;
+	return inputs.bounds;
+}
 
 // ---- deterministic noise (bit-exact with the Rust) ----
 
@@ -269,10 +296,34 @@ function prepare(e: LayerEffect | Effect, t: number, sat: number, val: number, i
 				});
 		}
 		case 'audio_meter': {
+			const origin = e.origin ?? 'left';
+			const palette = e.palette ?? 'meter';
+			const background = e.background ?? 'transparent';
+			const unlit: [Rgb, number] =
+				background === 'off'
+					? [BLACK, 1]
+					: background === 'color'
+						? [scale(e.background_color ?? BLACK, val), 1]
+						: [BLACK, 0];
 			const level = clamp01((inp.audio ?? 0) * Math.max(e.sensitivity, 0));
 			const w = Math.max(b.maxX - b.minX, 1);
-			const fill = level > 0 ? b.minX + level * w : -Infinity;
-			return (x) => (x > fill ? [BLACK, 0] : [scale(meterColor(clamp01((x - b.minX) / w)), val), 1]);
+			const half = Math.max(w * 0.5, 0.5);
+			const center = (b.minX + b.maxX) * 0.5;
+			const reach =
+				origin === 'center' ? (level > 0 ? level * half : -Infinity) : level > 0 ? b.minX + level * w : -Infinity;
+			const pick = (u: number): Rgb =>
+				palette === 'single'
+					? scale(e.color ?? [224, 163, 62], val)
+					: palette === 'rainbow'
+						? rainbow(u * 0.85, sat, val)
+						: scale(meterColor(u), val);
+			return (x) => {
+				if (origin === 'center') {
+					const d = Math.abs(x - center);
+					return d > reach ? unlit : [pick(clamp01(d / half)), 1];
+				}
+				return x > reach ? unlit : [pick(clamp01((x - b.minX) / w)), 1];
+			};
 		}
 		default:
 			// off, and a studio nested inside a studio
@@ -307,7 +358,11 @@ export function frameWith(effect: Effect, t: number, sat: number, val: number, i
 	}
 	const layers = effect.layers
 		.filter((l) => l.enabled && l.opacity > 0 && (l.effect as Effect).kind !== 'studio')
-		.map((l) => ({ f: prepare(l.effect, t, sat, val, inputs), opacity: Math.min(l.opacity, 1), mask: l.mask }));
+		.map((l) => ({
+			f: prepare(l.effect, t, sat, val, { ...inputs, bounds: maskBounds(l.mask, inputs) }),
+			opacity: Math.min(l.opacity, 1),
+			mask: l.mask
+		}));
 	return (device, shape, x, y) => {
 		let r = 0, g = 0, b = 0;
 		for (const l of layers) {

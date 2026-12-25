@@ -451,7 +451,8 @@ fn spawn_renderer(shared: Arc<Shared>, mut dev: LiveDevice) {
                     // frames that went out count, so a skipped one (lock busy) does not leave the lights on
                     let t = shared.t0.elapsed().as_secs_f32();
                     let presses = if cfg.effect.uses_keys() { shared.inputs.presses(t) } else { Vec::new() };
-                    let inputs = shared.inputs.desk().inputs(&presses, shared.inputs.audio());
+                    let desk = shared.inputs.desk();
+                    let inputs = desk.inputs(&presses, shared.inputs.audio());
                     let frame = cfg.effect.at_with(t, cfg.saturation, cfg.brightness * level, &inputs);
                     let res =
                         dev.send_frame(|r, c| match positions.get(r).and_then(|row| row.get(c)).copied().flatten() {

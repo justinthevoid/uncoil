@@ -99,8 +99,49 @@
 		<p class="note">Spreads from the keys you press. While this effect is on, the engine listens for key presses and keeps only where on the keyboard each one was, never what you typed.</p>
 	{:else if effect.kind === 'audio_meter'}
 		{@const e = effect}
+		<Segmented
+			label="Direction"
+			options={[
+				{ value: 'left' as const, label: 'Left to right' },
+				{ value: 'center' as const, label: 'From center' }
+			]}
+			value={e.origin ?? 'left'}
+			onchange={(v) => (e.origin = v)}
+		/>
+		<Segmented
+			label="Colour"
+			options={[
+				{ value: 'meter' as const, label: 'VU meter' },
+				{ value: 'single' as const, label: 'One colour' },
+				{ value: 'rainbow' as const, label: 'Rainbow' }
+			]}
+			value={e.palette ?? 'meter'}
+			onchange={(p) => {
+				e.palette = p;
+				if (p === 'single' && !e.color) e.color = [224, 163, 62];
+			}}
+		/>
+		{#if (e.palette ?? 'meter') === 'single'}
+			<GelPicker label="Colour" value={e.color ?? [224, 163, 62]} onchange={(c) => c && (e.color = c)} />
+		{/if}
+		<Segmented
+			label="Background"
+			options={[
+				{ value: 'transparent' as const, label: 'Transparent' },
+				{ value: 'off' as const, label: 'Off' },
+				{ value: 'color' as const, label: 'Colour' }
+			]}
+			value={e.background ?? 'transparent'}
+			onchange={(bg) => {
+				e.background = bg;
+				if (bg === 'color' && !e.background_color) e.background_color = [38, 198, 218];
+			}}
+		/>
+		{#if (e.background ?? 'transparent') === 'color'}
+			<GelPicker label="Background colour" value={e.background_color ?? [38, 198, 218]} onchange={(c) => c && (e.background_color = c)} />
+		{/if}
 		<Slider label="Sensitivity" min={25} max={400} bind:value={() => Math.round(e.sensitivity * 100), (v) => (e.sensitivity = v / 100)} format={(v) => `${(v / 100).toFixed(2)}×`} ends={['Less', 'More']} />
-		<p class="note">Follows the volume level of whatever your PC is playing. Only the level is read, never the sound itself.</p>
+		<p class="note">Follows the volume level of whatever your computer is playing. Only the level is read, never the sound itself.</p>
 	{:else}
 		<p class="note">Lights stay dark.</p>
 	{/if}
