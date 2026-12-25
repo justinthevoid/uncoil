@@ -185,19 +185,27 @@
 						/>
 						{#if layer.mask.kind === 'devices'}
 							{@const ids = layer.mask.ids}
-							<div class="devs">
-								{#each preview.state.desk as d (d.id)}
-									<label class="dev"><input type="checkbox" checked={ids.includes(d.id)} onchange={() => toggleDevice(d.id)} />{deviceName(d.id)}</label>
-								{/each}
-							</div>
+							{#if preview.state.desk.length === 0}
+								<p class="note">No devices detected yet.</p>
+							{:else}
+								<div class="devs">
+									{#each preview.state.desk as d (d.id)}
+										<label class="dev"><input type="checkbox" checked={ids.includes(d.id)} onchange={() => toggleDevice(d.id)} />{deviceName(d.id)}</label>
+									{/each}
+								</div>
+							{/if}
 						{:else if picking(layer.mask)}
-							<p class="note">{coverage(layer.mask)}. Click or drag on the desk to add lights on any device; drag from a picked light to remove.</p>
-							<div class="row">
-								{#each preview.state.desk as d (d.id)}
-									<button type="button" class="btn-quiet" onclick={() => selectDevice(d.id)}>All of {deviceName(d.id)}</button>
-								{/each}
-								<button type="button" class="btn-quiet" disabled={!lightsOf(layer.mask).length} onclick={() => layer && (layer.mask = { kind: 'lights', lights: [] })}>Clear</button>
-							</div>
+							{#if preview.state.desk.length === 0}
+								<p class="note">No devices detected yet.</p>
+							{:else}
+								<p class="note">{coverage(layer.mask)}. Click or drag on the desk to add lights on any device; drag from a picked light to remove.</p>
+								<div class="row">
+									{#each preview.state.desk as d (d.id)}
+										<button type="button" class="btn-quiet" onclick={() => selectDevice(d.id)}>All of {deviceName(d.id)}</button>
+									{/each}
+									<button type="button" class="btn-quiet" disabled={!lightsOf(layer.mask).length} onclick={() => layer && (layer.mask = { kind: 'lights', lights: [] })}>Clear</button>
+								</div>
+							{/if}
 						{/if}
 					</div>
 
