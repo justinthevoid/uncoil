@@ -16,7 +16,7 @@
 		if (!pipe.loaded) loadDevices();
 	});
 	const device = $derived(pipe.devices.find((d) => d.id === deviceId) ?? null);
-	const word = $derived(device?.kind === 'keyboard' ? 'keyboard' : device?.kind === 'mouse' ? 'mouse' : 'mat');
+	const word = $derived(device?.kind === 'keyboard' ? 'keyboard' : device?.kind === 'mouse' ? 'mouse' : device?.kind === 'mousemat' ? 'mat' : 'device');
 
 	let caps = $state<Capabilities | null>(null);
 	$effect(() => {
