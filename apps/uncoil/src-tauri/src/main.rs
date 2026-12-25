@@ -30,9 +30,9 @@ fn defs() -> &'static [DeviceDef] {
     DEFS.get_or_init(|| if cfg!(test) { device::builtin() } else { device::load_installed().0 })
 }
 
-/// The desk the daemon renders: supported devices, devices the config places, the `connected` ones (ids
-/// from the daemon's `devices`), auto-placed next to their kind when the config does not place them, and the
-/// OpenRGB devices the daemon drives (`external`: `status.openrgb.devices`, whose zones give their LEDs).
+/// The desk the daemon renders: the `connected` devices (ids from the daemon's `devices`), at their
+/// saved `config.desk` place or auto-placed next to their kind, and the live OpenRGB devices the daemon
+/// drives (`external`: `status.openrgb.devices`, whose zones give their LEDs).
 fn desk(config: &Config, connected: &[String], external: &[OpenRgbDeviceStatus]) -> Desk {
     let external: Vec<DeviceDef> = external.iter().filter(|d| layout::is_external(&d.id)).map(|d| d.def()).collect();
     Desk::new(defs().iter().chain(&external), &config.desk, |id| connected.iter().any(|c| c == id))
@@ -126,7 +126,8 @@ fn save_app_settings(
     Ok(())
 }
 
-/// `connected` (optional): ids of connected devices, so experimental devices with a layout join the desk.
+/// `connected` (optional): ids of connected devices; only connected devices and live external OpenRGB
+/// devices appear on the desk.
 /// `external` (optional): `status.openrgb.devices`, so the PC's OpenRGB devices join it too.
 #[tauri::command]
 fn get_desk(
@@ -290,17 +291,32 @@ fn main() {
 mod tests {
     use super::*;
 
+    fn reference_connected() -> Option<Vec<String>> {
+        Some(vec![
+            "razer-blackwidow-v4-pro-75".into(),
+            "razer-basilisk-v3-pro".into(),
+            "razer-goliathus-chroma-extended".into(),
+        ])
+    }
+
     /// The browser-only mock (`src/lib/mock/desk.json`, used by `bun run dev` outside Tauri) must match the
     /// real default desk. Regenerate with `UNCOIL_UPDATE_MOCK=1 cargo test -p uncoil-gui`.
     #[test]
     fn mock_desk_matches_default_desk() {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../src/lib/mock/desk.json");
-        let real = serde_json::to_string_pretty(&get_desk(Config::default(), None, None)).unwrap() + "\n";
+        let real =
+            serde_json::to_string_pretty(&get_desk(Config::default(), reference_connected(), None)).unwrap() + "\n";
         if std::env::var_os("UNCOIL_UPDATE_MOCK").is_some() {
             std::fs::write(&path, &real).unwrap();
         }
         let mock = std::fs::read_to_string(&path).unwrap_or_default().replace("\r\n", "\n");
         assert!(mock == real, "{} is stale; rerun with UNCOIL_UPDATE_MOCK=1", path.display());
+    }
+
+    #[test]
+    fn disconnected_desk_is_empty() {
+        assert!(get_desk(Config::default(), None, None).is_empty());
+        assert!(preview_frame(Config::default(), 0.0, None, None, None, None).is_empty());
     }
 
     /// End to end through the control pipe. Needs `uncoild --fake` (built with `--features fake`) running:
@@ -345,9 +361,12 @@ mod tests {
             .iter()
             .find(|d| d.is_experimental() && d.lit().is_some())
             .expect("devices/experimental/ has a device with a layout");
-        let base = get_desk(Config::default(), None, None);
+        let base_ids = reference_connected().unwrap();
+        let base = get_desk(Config::default(), Some(base_ids.clone()), None);
         assert!(!base.iter().any(|d| d.placed.id == extra.id));
-        let with = get_desk(Config::default(), Some(vec![extra.id.clone()]), None);
+        let mut with_ids = base_ids;
+        with_ids.push(extra.id.clone());
+        let with = get_desk(Config::default(), Some(with_ids), None);
         assert_eq!(with.len(), base.len() + 1);
         for (a, b) in base.iter().zip(with.iter().filter(|d| d.placed.id != extra.id)) {
             assert_eq!((a.placed.x, a.placed.y), (b.placed.x, b.placed.y), "{} moved", a.placed.id);
@@ -364,13 +383,13 @@ mod tests {
             zones: vec![ExternalZone { name: "DRAM".into(), kind: ZoneKind::Linear, leds: 10, matrix: None }],
         };
         let not_external = OpenRgbDeviceStatus { id: "razer-blackwidow-v4-pro-75".into(), ..ram.clone() };
-        let base = get_desk(Config::default(), None, None);
-        let with = get_desk(Config::default(), None, Some(vec![ram.clone(), not_external.clone()]));
+        let base = get_desk(Config::default(), reference_connected(), None);
+        let with = get_desk(Config::default(), reference_connected(), Some(vec![ram.clone(), not_external.clone()]));
         assert_eq!(with.len(), base.len() + 1, "only openrgb: ids are added");
         let dev = with.iter().find(|d| d.placed.id == ram.id).unwrap();
         assert_eq!((dev.kind, dev.placed.shapes.len()), (Kind::Other, 10));
         let config = with_effect(r#"{"kind":"static","color":[255,0,0]}"#);
-        let frame = preview_frame(config, 0.0, None, None, None, Some(vec![ram, not_external]));
+        let frame = preview_frame(config, 0.0, None, None, reference_connected(), Some(vec![ram, not_external]));
         assert_eq!(frame.len(), with.len());
         assert_eq!(shape_color(&frame, &with, "openrgb:corsair-vengeance-pro-rgb", "DRAM 1"), "#ff0000");
     }
@@ -378,8 +397,8 @@ mod tests {
     #[test]
     fn preview_frame_matches_desk_shape() {
         let config = Config::default();
-        let desk = get_desk(config.clone(), None, None);
-        let frame = preview_frame(config, 1.5, None, None, None, None);
+        let desk = get_desk(config.clone(), reference_connected(), None);
+        let frame = preview_frame(config, 1.5, None, None, reference_connected(), None);
         assert_eq!(frame.len(), desk.len());
         for (colors, dev) in frame.iter().zip(&desk) {
             assert_eq!(colors.len(), dev.placed.shapes.len());
@@ -409,8 +428,8 @@ mod tests {
                  "mask":{"kind":"keys","device":"razer-blackwidow-v4-pro-75","shapes":["W","Left Shift"]}}
             ]}"#,
         );
-        let desk = get_desk(config.clone(), None, None);
-        let frame = preview_frame(config, 0.0, None, None, None, None);
+        let desk = get_desk(config.clone(), reference_connected(), None);
+        let frame = preview_frame(config, 0.0, None, None, reference_connected(), None);
         let kb = "razer-blackwidow-v4-pro-75";
         assert_eq!(shape_color(&frame, &desk, kb, "W"), "#00ff00");
         assert_eq!(shape_color(&frame, &desk, kb, "Left Shift"), "#00ff00");
@@ -422,20 +441,20 @@ mod tests {
     #[test]
     fn preview_uses_presses_and_audio() {
         let config = with_effect(r#"{"kind":"reactive","color":[255,255,255],"fade_s":1}"#);
-        let desk = get_desk(config.clone(), None, None);
+        let desk = get_desk(config.clone(), reference_connected(), None);
         let kb = "razer-blackwidow-v4-pro-75";
         let keyboard = desk.iter().find(|d| d.placed.id == kb).unwrap();
         let w = keyboard.placed.shapes.iter().find(|s| s.name == "W").unwrap();
         let press = vec![Press { x: w.x, y: w.y, t: 2.0 }];
-        let lit = preview_frame(config.clone(), 2.0, Some(press), None, None, None);
+        let lit = preview_frame(config.clone(), 2.0, Some(press), None, reference_connected(), None);
         assert_eq!(shape_color(&lit, &desk, kb, "W"), "#ffffff");
         assert_eq!(shape_color(&lit, &desk, kb, "Q"), "#000000");
-        let idle = preview_frame(config, 2.0, None, None, None, None);
+        let idle = preview_frame(config, 2.0, None, None, reference_connected(), None);
         assert_eq!(shape_color(&idle, &desk, kb, "W"), "#000000");
 
         let meter = with_effect(r#"{"kind":"audio_meter","sensitivity":1}"#);
-        let loud = preview_frame(meter.clone(), 0.0, None, Some(1.0), None, None);
-        let quiet = preview_frame(meter, 0.0, None, Some(0.0), None, None);
+        let loud = preview_frame(meter.clone(), 0.0, None, Some(1.0), reference_connected(), None);
+        let quiet = preview_frame(meter, 0.0, None, Some(0.0), reference_connected(), None);
         assert_ne!(shape_color(&loud, &desk, kb, "Escape"), "#000000");
         assert_eq!(shape_color(&quiet, &desk, kb, "Escape"), "#000000");
     }
