@@ -3829,6 +3829,7 @@ name = "uncoil-core"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "libc",
  "miniz_oxide 0.9.1",
  "serde",
  "serde_json",
@@ -3858,6 +3859,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "hidapi",
+ "libc",
  "uncoil-core",
  "windows-sys 0.61.2",
 ]
@@ -3872,6 +3874,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "hidapi",
+ "libc",
  "serde",
  "serde_json",
  "uncoil-core",

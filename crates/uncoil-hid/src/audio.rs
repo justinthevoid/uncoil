@@ -1,9 +1,12 @@
-//! System audio level for the audio meter effect: the default playback device's peak meter
-//! (WASAPI `IAudioMeterInformation::GetPeakValue`). No audio samples are captured or read; Windows
-//! reports one number, the recent peak, 0..1.
+//! System audio level for the audio meter effect:
+//! - On Windows, the default playback device's passive peak meter (WASAPI `IAudioMeterInformation::GetPeakValue`).
+//! - On macOS 14.2+, a Core Audio Process Tap (`AudioHardwareCreateProcessTap`) that computes only a single
+//!   scalar peak (0..1) inside the real-time callback and discards every sample immediately.
 //!
-//! The COM calls go through hand-written vtables (three methods) instead of the `windows` crate, which
-//! would add several hundred KB to the daemon for the same three calls.
+//! No audio samples are retained, logged, stored, or sent anywhere.
+//!
+//! On Windows, the COM calls go through hand-written vtables (three methods) instead of the `windows` crate,
+//! which would add several hundred KB to the daemon for the same three calls.
 
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::Arc;
@@ -49,7 +52,13 @@ fn poll(interval: Duration, stop: Arc<AtomicBool>, level: Arc<AtomicU32>) {
     let mut opened = std::time::Instant::now();
     let mut shown = 0.0f32;
     while !stop.load(Ordering::Relaxed) {
+        #[cfg(not(target_os = "macos"))]
         if opened.elapsed() >= REOPEN {
+            meter = platform::Meter::open();
+            opened = std::time::Instant::now();
+        }
+        #[cfg(target_os = "macos")]
+        if meter.is_none() && opened.elapsed() >= REOPEN {
             meter = platform::Meter::open();
             opened = std::time::Instant::now();
         }
@@ -173,7 +182,47 @@ mod platform {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+mod platform {
+    use std::ffi::c_void;
+    use std::ptr::NonNull;
+
+    extern "C" {
+        fn uncoil_audio_tap_open() -> *mut c_void;
+        fn uncoil_audio_tap_take_peak(ctx: *mut c_void) -> f32;
+        fn uncoil_audio_tap_close(ctx: *mut c_void);
+    }
+
+    pub struct Meter(NonNull<c_void>);
+
+    impl Drop for Meter {
+        fn drop(&mut self) {
+            unsafe { uncoil_audio_tap_close(self.0.as_ptr()) };
+        }
+    }
+
+    impl Meter {
+        /// Opens the global Core Audio Process Tap (requires macOS System Audio Recording consent).
+        pub fn open_system() -> Option<Meter> {
+            NonNull::new(unsafe { uncoil_audio_tap_open() }).map(Meter)
+        }
+
+        pub fn open() -> Option<Meter> {
+            // Avoid triggering a TCC consent prompt attributed to the terminal/test runner during unit tests.
+            if cfg!(test) {
+                return None;
+            }
+            Self::open_system()
+        }
+
+        /// Recent peak since the previous call, 0..1.
+        pub fn peak(&self) -> Option<f32> {
+            Some(unsafe { uncoil_audio_tap_take_peak(self.0.as_ptr()) })
+        }
+    }
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 mod platform {
     pub struct Meter;
     impl Meter {
@@ -207,6 +256,9 @@ mod tests {
     #[test]
     #[ignore]
     fn default_playback_device_meter_opens_and_reads() {
+        #[cfg(target_os = "macos")]
+        let m = platform::Meter::open_system().expect("no audio tap available");
+        #[cfg(not(target_os = "macos"))]
         let m = platform::Meter::open().expect("no default playback device");
         let peak = m.peak().expect("meter did not answer");
         assert!((0.0..=1.0).contains(&peak), "{peak}");

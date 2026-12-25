@@ -99,11 +99,26 @@ impl Shared {
     }
 }
 
-/// Control pipe name. Builds with the `fake` feature let `UNCOIL_PIPE` override it (`--fake`, development);
-/// release builds always use the default, so nothing in the environment can move the daemon's pipe.
+/// Control pipe / socket name. Builds with the `fake` feature let `UNCOIL_PIPE` override it (`--fake`,
+/// development); release builds always use the default, so nothing in the environment can move the daemon's
+/// control endpoint.
 fn pipe_name(default: &str) -> String {
     #[cfg(feature = "fake")]
-    if let Some(name) = std::env::var("UNCOIL_PIPE").ok().filter(|s| s.starts_with(r"\\.\pipe\")) {
+    if let Some(name) = std::env::var("UNCOIL_PIPE").ok().filter(|s| {
+        #[cfg(windows)]
+        {
+            s.starts_with(r"\\.\pipe\")
+        }
+        #[cfg(unix)]
+        {
+            s.starts_with('/')
+        }
+        #[cfg(not(any(windows, unix)))]
+        {
+            let _ = s;
+            false
+        }
+    }) {
         return name;
     }
     default.into()
@@ -134,7 +149,7 @@ fn main() -> Result<()> {
     // so a second uncoild (or anything else that took the name first) cannot create it, and this process
     // exits before it opens a single device.
     let ctl = Arc::new(control::Control { registry: registry.clone(), defs: defs.clone(), status: status.clone() });
-    let name = pipe_name(ipc::PIPE_NAME);
+    let name = pipe_name(&ipc::default_pipe_name());
     if let Err(e) = pipe::serve(&name, Arc::new(move |r| ctl.handle(r))) {
         log::line(&format!(
             "control pipe {name} unavailable ({e:#}): another uncoild, or another program, holds it; exiting"
@@ -569,7 +584,7 @@ fn fake_mode() -> Result<()> {
         ..Default::default()
     };
     let ctl = Arc::new(control::Control { registry, defs, status: Arc::new(Mutex::new(status)) });
-    let name = pipe_name(r"\\.\pipe\uncoil-fake");
+    let name = pipe_name(&ipc::fake_pipe_name());
     pipe::serve(&name, Arc::new(move |r| ctl.handle(r)))?;
     println!("uncoild --fake: serving fake devices on {name}");
     loop {

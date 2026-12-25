@@ -132,7 +132,7 @@ pub fn create<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
     let mut builder = TrayIconBuilder::with_id(TRAY_ID)
         .tooltip("uncoil")
         .menu(&build_menu(app, &current, studio)?)
-        .show_menu_on_left_click(false)
+        .show_menu_on_left_click(cfg!(target_os = "macos"))
         .on_menu_event(|app, event| match event.id().as_ref() {
             OPEN => open_window(app),
             QUIT => app.exit(0),
@@ -144,7 +144,9 @@ pub fn create<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
         })
         .on_tray_icon_event(|tray, event| match event {
             TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } => {
-                open_window(tray.app_handle())
+                if !cfg!(target_os = "macos") {
+                    open_window(tray.app_handle());
+                }
             }
             TrayIconEvent::Enter { .. } => refresh(tray.app_handle()),
             _ => {}

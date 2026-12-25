@@ -32,7 +32,7 @@
 				<tr><th scope="row">Drivers</th><td>Kernel filter drivers</td><td>None</td></tr>
 			</tbody>
 		</table>
-		<p class="note">Synapse figures measured on the maintainer's PC. uncoil's are live while the engine runs.</p>
+		<p class="note">Synapse figures measured on the maintainer's Windows PC. uncoil's are live while the engine runs.</p>
 	</section>
 
 	<p class="credits">Built on what OpenRazer, OpenRGB and OpenSynapse learned about these devices; colours use FastLED's rainbow. Not affiliated with or endorsed by Razer Inc. Razer, Synapse and Chroma are trademarks of Razer Inc.</p>

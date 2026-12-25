@@ -35,25 +35,30 @@
 	});
 
 	const pct = (v: number) => `${Math.round(v)}%`;
+	const isMac = typeof navigator !== 'undefined' && /Mac/i.test(navigator.userAgent);
 </script>
 
 <Workspace title={pageTitle('app')} subtitle="How the uncoil window behaves. The engine keeps your lighting running either way.">
 	{#if settings}
 		<section class="card" aria-labelledby="tray-title">
-			<h2 id="tray-title" class="section-title">Tray icon</h2>
+			<h2 id="tray-title" class="section-title">{isMac ? 'Menu bar icon' : 'Tray icon'}</h2>
 			<Toggle
-				label="Keep uncoil in the tray when the window closes"
+				label={isMac ? 'Keep uncoil in the menu bar when the window closes' : 'Keep uncoil in the tray when the window closes'}
 				bind:checked={settings.close_to_tray}
-				hint="Closing the window hides it instead of quitting. The tray icon opens it again and switches the desk effect; Quit is in its menu."
+				hint={isMac ? 'Closing the window hides it instead of quitting. The menu bar icon opens it again and switches the desk effect; Quit is in its menu.' : 'Closing the window hides it instead of quitting. The tray icon opens it again and switches the desk effect; Quit is in its menu.'}
 			/>
-			<Toggle label="Start in the tray when Windows starts" bind:checked={settings.start_in_tray} hint="Opens hidden in the tray when you sign in, and stays there when you close the window." />
+			<Toggle
+				label={isMac ? 'Start in the menu bar at login' : 'Start in the tray when Windows starts'}
+				bind:checked={settings.start_in_tray}
+				hint={isMac ? 'Opens hidden in the menu bar when you sign in, and stays there when you close the window.' : 'Opens hidden in the tray when you sign in, and stays there when you close the window.'}
+			/>
 		</section>
 		<section class="card" aria-labelledby="battery-title">
 			<h2 id="battery-title" class="section-title">Battery notifications</h2>
 			<Toggle
 				label="Tell me when a wireless device needs charging"
 				bind:checked={settings.battery_notifications}
-				hint="Checks every 10 minutes while uncoil is open or in the tray. One notification at the level below, one more at 10%, and one when charging reaches 100%."
+				hint={isMac ? 'Checks every 10 minutes while uncoil is open or in the menu bar. One notification at the level below, one more at 10%, and one when charging reaches 100%.' : 'Checks every 10 minutes while uncoil is open or in the tray. One notification at the level below, one more at 10%, and one when charging reaches 100%.'}
 			/>
 			<fieldset disabled={!settings.battery_notifications}>
 				<Slider label="Warn at" min={15} max={50} step={5} bind:value={settings.battery_threshold} format={pct} ends={['15%', '50%']} disabled={!settings.battery_notifications} />

@@ -1,5 +1,5 @@
-//! Display power state from Windows (GUID_CONSOLE_DISPLAY_STATE), like Synapse's
-//! "turn off lighting when the display turns off".
+//! Display power state from Windows (`GUID_CONSOLE_DISPLAY_STATE`) or macOS (IOKit + CoreGraphics), like
+//! Synapse's "turn off lighting when the display turns off".
 
 use std::sync::atomic::{AtomicU8, Ordering};
 
@@ -30,10 +30,13 @@ pub fn current() -> DisplayState {
     }
 }
 
-/// Start watching on a background thread. Windows posts the current state right after registering.
+/// Start watching on a background thread. Windows posts the current state right after registering;
+/// macOS reads the current display sleep state immediately and watches IOKit power notifications.
 pub fn spawn_watcher() {
     #[cfg(windows)]
     std::thread::Builder::new().name("display-watcher".into()).spawn(win::run).expect("spawn display watcher");
+    #[cfg(target_os = "macos")]
+    std::thread::Builder::new().name("display-watcher".into()).spawn(mac::run).expect("spawn display watcher");
 }
 
 #[cfg(windows)]
@@ -102,6 +105,205 @@ mod win {
             while GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0) > 0 {
                 TranslateMessage(&msg);
                 DispatchMessageW(&msg);
+            }
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+mod mac {
+    use super::STATE;
+    use std::ffi::{c_char, c_void};
+    use std::sync::atomic::{AtomicU32, Ordering};
+
+    type CfRunLoopRef = *mut c_void;
+    type CfRunLoopSourceRef = *mut c_void;
+    type CfRunLoopTimerRef = *mut c_void;
+    type CfStringRef = *const c_void;
+    type IoNotificationPortRef = *mut c_void;
+    type IoObject = u32;
+    type IoService = u32;
+    type IoConnect = u32;
+
+    const K_IO_MESSAGE_DEVICE_WILL_POWER_OFF: u32 = 0xe000_0210;
+    const K_IO_MESSAGE_DEVICE_HAS_POWERED_ON: u32 = 0xe000_0230;
+    const K_IO_MESSAGE_CAN_SYSTEM_SLEEP: u32 = 0xe000_0270;
+    const K_IO_MESSAGE_SYSTEM_WILL_SLEEP: u32 = 0xe000_0280;
+    const K_IO_MESSAGE_SYSTEM_HAS_POWERED_ON: u32 = 0xe000_0300;
+    const K_IO_GENERAL_INTEREST: &[u8] = b"IOGeneralInterest\0";
+    const DISPLAY_WRANGLER: &[u8] = b"IODisplayWrangler\0";
+    const K_IO_MAIN_PORT_DEFAULT: u32 = 0;
+
+    static ROOT_PORT: AtomicU32 = AtomicU32::new(0);
+
+    type PowerCallback = unsafe extern "C" fn(*mut c_void, IoService, u32, *mut c_void);
+    type TimerCallback = unsafe extern "C" fn(CfRunLoopTimerRef, *mut c_void);
+
+    #[link(name = "CoreGraphics", kind = "framework")]
+    extern "C" {
+        fn CGMainDisplayID() -> u32;
+        fn CGGetActiveDisplayList(max_displays: u32, active_displays: *mut u32, display_count: *mut u32) -> i32;
+        fn CGDisplayIsAsleep(display: u32) -> i32;
+    }
+
+    #[link(name = "CoreFoundation", kind = "framework")]
+    extern "C" {
+        static kCFAllocatorDefault: *const c_void;
+        static kCFRunLoopDefaultMode: CfStringRef;
+        fn CFAbsoluteTimeGetCurrent() -> f64;
+        fn CFRunLoopGetCurrent() -> CfRunLoopRef;
+        fn CFRunLoopAddSource(rl: CfRunLoopRef, source: CfRunLoopSourceRef, mode: CfStringRef);
+        fn CFRunLoopAddTimer(rl: CfRunLoopRef, timer: CfRunLoopTimerRef, mode: CfStringRef);
+        fn CFRunLoopTimerCreate(
+            allocator: *const c_void,
+            fire_date: f64,
+            interval: f64,
+            flags: usize,
+            order: isize,
+            callout: TimerCallback,
+            context: *mut c_void,
+        ) -> CfRunLoopTimerRef;
+        fn CFRunLoopRun();
+        fn CFRelease(cf: *const c_void);
+    }
+
+    #[link(name = "IOKit", kind = "framework")]
+    extern "C" {
+        fn IORegisterForSystemPower(
+            refcon: *mut c_void,
+            the_port_ref: *mut IoNotificationPortRef,
+            callback: PowerCallback,
+            notifier: *mut IoObject,
+        ) -> IoConnect;
+        fn IOAllowPowerChange(kernel_port: IoConnect, notification_id: isize) -> i32;
+        fn IONotificationPortCreate(main_port: u32) -> IoNotificationPortRef;
+        fn IONotificationPortDestroy(notify: IoNotificationPortRef);
+        fn IONotificationPortGetRunLoopSource(notify: IoNotificationPortRef) -> CfRunLoopSourceRef;
+        fn IOServiceMatching(name: *const c_char) -> *mut c_void;
+        fn IOServiceGetMatchingService(main_port: u32, matching: *mut c_void) -> IoService;
+        fn IOServiceAddInterestNotification(
+            notify_port: IoNotificationPortRef,
+            service: IoService,
+            interest_type: *const c_char,
+            callback: PowerCallback,
+            ref_con: *mut c_void,
+            notification: *mut IoObject,
+        ) -> i32;
+        fn IOObjectRelease(object: IoObject) -> i32;
+    }
+
+    fn sync_from_display() {
+        let mut displays = [0u32; 32];
+        let mut count: u32 = 0;
+        let rc = unsafe { CGGetActiveDisplayList(displays.len() as u32, displays.as_mut_ptr(), &mut count) };
+        let awake = if rc == 0 && count > 0 {
+            let n = (count as usize).min(displays.len());
+            displays[..n].iter().any(|&id| unsafe { CGDisplayIsAsleep(id) == 0 })
+        } else {
+            unsafe { CGDisplayIsAsleep(CGMainDisplayID()) == 0 }
+        };
+        STATE.store(u8::from(awake), Ordering::Relaxed);
+    }
+
+    unsafe extern "C" fn power_callback(
+        _refcon: *mut c_void,
+        _service: IoService,
+        message_type: u32,
+        message_argument: *mut c_void,
+    ) {
+        let root_port = ROOT_PORT.load(Ordering::Relaxed);
+        match message_type {
+            K_IO_MESSAGE_CAN_SYSTEM_SLEEP => {
+                if root_port != 0 {
+                    IOAllowPowerChange(root_port, message_argument as isize);
+                }
+            }
+            K_IO_MESSAGE_SYSTEM_WILL_SLEEP => {
+                STATE.store(0, Ordering::Relaxed);
+                if root_port != 0 {
+                    IOAllowPowerChange(root_port, message_argument as isize);
+                }
+            }
+            K_IO_MESSAGE_DEVICE_WILL_POWER_OFF => {
+                STATE.store(0, Ordering::Relaxed);
+            }
+            K_IO_MESSAGE_DEVICE_HAS_POWERED_ON | K_IO_MESSAGE_SYSTEM_HAS_POWERED_ON => {
+                STATE.store(1, Ordering::Relaxed);
+            }
+            _ => {}
+        }
+    }
+
+    unsafe extern "C" fn poll_timer(_timer: CfRunLoopTimerRef, _info: *mut c_void) {
+        sync_from_display();
+    }
+
+    pub fn run() {
+        sync_from_display();
+        unsafe {
+            let rl = CFRunLoopGetCurrent();
+            let mut sys_port: IoNotificationPortRef = std::ptr::null_mut();
+            let mut sys_notifier: IoObject = 0;
+            let root_port =
+                IORegisterForSystemPower(std::ptr::null_mut(), &mut sys_port, power_callback, &mut sys_notifier);
+            ROOT_PORT.store(root_port, Ordering::Relaxed);
+            if root_port != 0 && !sys_port.is_null() {
+                CFRunLoopAddSource(rl, IONotificationPortGetRunLoopSource(sys_port), kCFRunLoopDefaultMode);
+            }
+
+            let disp_port = IONotificationPortCreate(K_IO_MAIN_PORT_DEFAULT);
+            let mut disp_notifier: IoObject = 0;
+            if !disp_port.is_null() {
+                let matching = IOServiceMatching(DISPLAY_WRANGLER.as_ptr().cast());
+                let wrangler =
+                    if matching.is_null() { 0 } else { IOServiceGetMatchingService(K_IO_MAIN_PORT_DEFAULT, matching) };
+                if wrangler != 0 {
+                    let ok = IOServiceAddInterestNotification(
+                        disp_port,
+                        wrangler,
+                        K_IO_GENERAL_INTEREST.as_ptr().cast(),
+                        power_callback,
+                        std::ptr::null_mut(),
+                        &mut disp_notifier,
+                    );
+                    if ok == 0 {
+                        CFRunLoopAddSource(rl, IONotificationPortGetRunLoopSource(disp_port), kCFRunLoopDefaultMode);
+                    }
+                    IOObjectRelease(wrangler);
+                }
+            }
+
+            // Safety net on Apple Silicon Macs where display-only sleep may not wake IODisplayWrangler.
+            let timer = CFRunLoopTimerCreate(
+                kCFAllocatorDefault,
+                CFAbsoluteTimeGetCurrent() + 2.0,
+                2.0,
+                0,
+                0,
+                poll_timer,
+                std::ptr::null_mut(),
+            );
+            if !timer.is_null() {
+                CFRunLoopAddTimer(rl, timer, kCFRunLoopDefaultMode);
+            }
+
+            CFRunLoopRun();
+
+            ROOT_PORT.store(0, Ordering::Relaxed);
+            if !timer.is_null() {
+                CFRelease(timer);
+            }
+            if disp_notifier != 0 {
+                IOObjectRelease(disp_notifier);
+            }
+            if !disp_port.is_null() {
+                IONotificationPortDestroy(disp_port);
+            }
+            if sys_notifier != 0 {
+                IOObjectRelease(sys_notifier);
+            }
+            if !sys_port.is_null() {
+                IONotificationPortDestroy(sys_port);
             }
         }
     }

@@ -14,7 +14,8 @@
     "build": "vite build",
     "preview": "vite preview",
     "check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json && node scripts/check-mirror.mjs",
-    "tauri": "tauri"
+    "tauri": "tauri",
+    "tauri:build:macos": "tauri build --config src-tauri/tauri.macos.conf.json --ignore-version-mismatches"
   },
   "devDependencies": {
     "@sveltejs/adapter-static": "^4.0.1",

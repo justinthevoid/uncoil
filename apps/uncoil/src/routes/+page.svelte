@@ -35,9 +35,18 @@
 	let feature = $state<RailPage>('lighting');
 	const remembered = new Map<string, RailPage>();
 
+	const isMac = typeof navigator !== 'undefined' && /Mac/i.test(navigator.userAgent);
 	const kindIcon: Record<DeviceKind, Icon> = { keyboard: KeyboardIcon, mouse: Mouse, mousemat: RectangleHorizontal, headset: Info, other: Info };
 	const entry = (id: RailPage, icon: Icon, name: PageId = id): Entry => ({ id, label: PAGES[name].label, icon });
 	const DESK: Entry[] = [entry('lighting', Lightbulb), entry('studio', Layers), entry('pc', Cpu), entry('devices', LayoutGrid)];
+	const showPc = $derived.by(() => {
+		if (!isMac) return true;
+		const cfg = app.config;
+		const mode = cfg?.openrgb?.mode ?? (cfg?.openrgb_hardware_rainbow ? 'hardware' : 'off');
+		if (mode !== 'off') return true;
+		return desk.some((d) => d.id.startsWith('openrgb:')) || (app.status?.openrgb?.devices.length ?? 0) > 0;
+	});
+	const deskEntries = $derived(showPc ? DESK : DESK.filter((e) => e.id !== 'pc'));
 	const SETTINGS: Entry[] = [entry('settings', Monitor), entry('app', Bell), entry('about', Info)];
 	/** What a device can do before the engine has said (or while it's unplugged): today's defaults per kind. */
 	const DEFAULT_FEATURES: Record<DeviceKind, Feature[]> = {
@@ -72,7 +81,7 @@
 		return list;
 	});
 	const entriesFor = (id: string) => {
-		if (id === 'desk') return DESK;
+		if (id === 'desk') return deskEntries;
 		if (id === 'settings') return SETTINGS;
 		const t = tabs.find((x) => x.id === id);
 		return t ? deviceEntries(t) : [entry('info', Info)];
@@ -186,9 +195,10 @@
 		return { state: 'running', text: parts.join(' · ') };
 	});
 
-	// Ctrl+1..9 switch the top tabs; Ctrl+, opens settings.
+	// Cmd/Ctrl+1..9 switch the top tabs; Cmd/Ctrl+, opens settings.
 	function onkeydown(e: KeyboardEvent) {
-		if (!e.ctrlKey || e.altKey || e.metaKey) return;
+		const mod = isMac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey;
+		if (!mod || e.altKey) return;
 		if (e.key === ',') {
 			openTab('settings');
 			e.preventDefault();
@@ -230,7 +240,7 @@
 					>{engine.state === 'running' ? 'Running' : engine.state === 'stopped' ? 'Engine off' : '…'}</span
 				></span
 			>
-			<button type="button" class="iconbtn" aria-label="Settings" aria-pressed={tab === 'settings'} title="Settings (Ctrl+,)" onclick={() => openTab('settings')}>
+			<button type="button" class="iconbtn" aria-label="Settings" aria-pressed={tab === 'settings'} title={isMac ? 'Settings (⌘,)' : 'Settings (Ctrl+,)'} onclick={() => openTab('settings')}>
 				<SettingsIcon size={17} strokeWidth={1.75} />
 			</button>
 		</div>

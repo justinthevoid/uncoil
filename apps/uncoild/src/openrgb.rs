@@ -20,7 +20,17 @@ use std::time::Duration;
 use uncoil_core::config::{Config, OpenRgbDevice, OpenRgbLive, OpenRgbMode};
 use uncoil_core::owners::{self, Owner, Part};
 
+#[cfg(windows)]
 const OPENRGB: &str = r"C:\Program Files\OpenRGB\OpenRGB.exe";
+#[cfg(target_os = "macos")]
+const OPENRGB: &str = "/Applications/OpenRGB.app/Contents/MacOS/OpenRGB";
+#[cfg(not(any(windows, target_os = "macos")))]
+const OPENRGB: &str = "/usr/bin/openrgb";
+
+#[cfg(windows)]
+const OPENRGB_PROCESS: &str = "OpenRGB.exe";
+#[cfg(not(windows))]
+const OPENRGB_PROCESS: &str = "OpenRGB";
 
 /// Exists while uncoil's own OpenRGB server runs: the elevated task holds it open while it waits on OpenRGB,
 /// so it goes away with the task (see [`ours`]).
@@ -30,13 +40,17 @@ const OURS: &str = r"Global\uncoil-openrgb-server";
 const NO_WINDOW: u32 = 0x0800_0000;
 
 fn command(exe: &Path) -> Command {
+    #[cfg(windows)]
     let mut c = Command::new(exe);
+    #[cfg(not(windows))]
+    let c = Command::new(exe);
     #[cfg(windows)]
     std::os::windows::process::CommandExt::creation_flags(&mut c, NO_WINDOW);
     c
 }
 
 /// `tasklist` / `taskkill` from the system folder, never from the search path.
+#[cfg(windows)]
 fn system_tool(name: &str) -> Command {
     command(&crate::winsec::system_dir().join(name))
 }
@@ -46,16 +60,28 @@ pub(crate) use crate::conflicts::running;
 /// Close an OpenRGB running in this session (it would hold the devices); never another user's, and not one
 /// in session 0, such as OpenRGB's own Windows service ([`serve`] refuses to start beside those).
 fn close_running_openrgb() {
-    if running("OpenRGB.exe") {
+    #[cfg(windows)]
+    if running(OPENRGB_PROCESS) {
         let session = format!("SESSION eq {}", crate::winsec::session_id());
-        let _ = system_tool("taskkill.exe").args(["/F", "/IM", "OpenRGB.exe", "/FI", &session]).output();
+        let _ = system_tool("taskkill.exe").args(["/F", "/IM", OPENRGB_PROCESS, "/FI", &session]).output();
         std::thread::sleep(Duration::from_secs(2));
+    }
+    #[cfg(not(windows))]
+    {
+        // Avoid force-killing OpenRGB unprompted on Unix/macOS.
     }
 }
 
 /// The folder OpenRGB gets as its configuration directory.
 pub fn config_dir() -> Option<PathBuf> {
-    std::env::var_os("ProgramData").map(|p| PathBuf::from(p).join("uncoil").join("openrgb"))
+    #[cfg(windows)]
+    {
+        std::env::var_os("ProgramData").map(|p| PathBuf::from(p).join("uncoil").join("openrgb"))
+    }
+    #[cfg(not(windows))]
+    {
+        Some(uncoil_core::config::Config::state_dir().join("openrgb"))
+    }
 }
 
 /// OpenRGB itself and its admin-only settings folder, or why not.
@@ -64,10 +90,9 @@ fn prerequisites() -> Result<(&'static Path, PathBuf), String> {
     if !exe.exists() {
         return Err(format!("{OPENRGB} is not installed"));
     }
-    let dir = config_dir().ok_or("ProgramData is not set")?;
-    crate::winsec::admin_only_dir(&dir).map_err(|e| {
-        format!("not running OpenRGB elevated without its own admin-only settings folder: {e} (run install-task.ps1 -OpenRgb)")
-    })?;
+    let dir = config_dir().ok_or("OpenRGB configuration directory is not available")?;
+    crate::winsec::admin_only_dir(&dir)
+        .map_err(|e| format!("not running OpenRGB elevated without its own admin-only settings folder: {e}"))?;
     Ok((exe, dir))
 }
 
@@ -244,7 +269,7 @@ pub fn serve(cfg: &Config) -> Result<(), String> {
     let mut changing: Option<Vec<&Owner>> = None;
     write_settings(&dir, &live, &holding)?;
     close_running_openrgb();
-    if running("OpenRGB.exe") {
+    if running(OPENRGB_PROCESS) {
         return Err(ANOTHER_OPENRGB.into());
     }
     let _ours = imp::Marker::create(OURS);

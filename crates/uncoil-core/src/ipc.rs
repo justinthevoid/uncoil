@@ -28,6 +28,42 @@ use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 
 pub const PIPE_NAME: &str = r"\\.\pipe\uncoil";
+
+#[cfg(unix)]
+fn unix_socket_path(state_dir: &std::path::Path, uid: u32) -> String {
+    let p = state_dir.join("uncoil.sock");
+    let s = p.to_string_lossy();
+    // macOS sockaddr_un.sun_path holds at most 104 bytes including NUL.
+    if s.len() <= 95 {
+        s.into_owned()
+    } else {
+        format!("/tmp/uncoil-{uid}/uncoil.sock")
+    }
+}
+
+/// Default control channel path: Windows named pipe or Unix domain socket.
+pub fn default_pipe_name() -> String {
+    #[cfg(windows)]
+    {
+        PIPE_NAME.to_string()
+    }
+    #[cfg(unix)]
+    {
+        unix_socket_path(&crate::config::Config::state_dir(), unsafe { libc::geteuid() })
+    }
+}
+
+/// Default control channel path for `uncoild --fake`.
+pub fn fake_pipe_name() -> String {
+    #[cfg(windows)]
+    {
+        r"\\.\pipe\uncoil-fake".to_string()
+    }
+    #[cfg(unix)]
+    {
+        format!("/tmp/uncoil-{}/uncoil-fake.sock", unsafe { libc::geteuid() })
+    }
+}
 /// Longest request line the daemon accepts.
 pub const MAX_LINE: usize = 64 * 1024;
 /// Longest response line a client accepts (the largest real answer, every known device's capabilities, is
@@ -695,54 +731,81 @@ pub fn resolve_device<'a>(query: &str, devices: &[(&'a str, &str, Kind)]) -> Res
 
 // ---- client (for the CLI and the GUI) -----------------------------------------------------------
 
-/// Blocking client for the daemon's pipe. One connection, any number of requests.
+/// Blocking client for the daemon's control channel. One connection, any number of requests.
 pub struct Client {
+    #[cfg(windows)]
     pipe: std::fs::File,
+    #[cfg(windows)]
     reader: std::io::BufReader<std::fs::File>,
+    #[cfg(unix)]
+    stream: std::os::unix::net::UnixStream,
+    #[cfg(unix)]
+    reader: std::io::BufReader<std::os::unix::net::UnixStream>,
     next_id: u64,
 }
 
 impl Client {
-    /// Connect to `\\.\pipe\uncoil` (retries briefly while all pipe instances are busy).
+    /// Connect to the default control pipe or Unix socket.
     pub fn connect() -> Result<Client> {
-        Client::connect_to(PIPE_NAME)
+        Client::connect_to(&default_pipe_name())
     }
 
-    /// Connect to the pipe at `path`. The connection only lets the server identify the caller (it cannot
-    /// act as the caller), and it is refused unless the process serving the pipe runs as the same user.
+    /// Connect to the pipe or socket at `path`. The connection only lets the server identify the caller (it
+    /// cannot act as the caller), and it is refused unless the process serving it runs as the same user.
     pub fn connect_to(path: &str) -> Result<Client> {
-        let mut last = None;
-        for _ in 0..50 {
-            let mut open = std::fs::OpenOptions::new();
-            open.read(true).write(true);
-            #[cfg(windows)]
-            {
+        #[cfg(windows)]
+        {
+            let mut last = None;
+            for _ in 0..50 {
+                let mut open = std::fs::OpenOptions::new();
+                open.read(true).write(true);
                 use std::os::windows::fs::OpenOptionsExt;
                 // also sets SECURITY_SQOS_PRESENT
                 open.security_qos_flags(windows_sys::Win32::Storage::FileSystem::SECURITY_IDENTIFICATION);
+                match open.open(path) {
+                    Ok(pipe) => {
+                        server_check::same_user(&pipe).map_err(|e| {
+                            anyhow!("something else is serving the uncoil pipe ({path}), not your uncoild: {e:#}")
+                        })?;
+                        let reader = std::io::BufReader::new(pipe.try_clone()?);
+                        return Ok(Client { pipe, reader, next_id: 1 });
+                    }
+                    // ERROR_PIPE_BUSY: every instance is taken; the daemon creates a new one right away
+                    Err(e) if e.raw_os_error() == Some(231) => {
+                        last = Some(e);
+                        std::thread::sleep(std::time::Duration::from_millis(20));
+                    }
+                    Err(e) => {
+                        return Err(anyhow!(
+                            "cannot reach uncoild at {path}: {e}. Is the daemon running (scheduled task \"uncoil\")?"
+                        ))
+                    }
+                }
             }
-            match open.open(path) {
-                Ok(pipe) => {
-                    #[cfg(windows)]
-                    server_check::same_user(&pipe).map_err(|e| {
-                        anyhow!("something else is serving the uncoil pipe ({path}), not your uncoild: {e:#}")
-                    })?;
-                    let reader = std::io::BufReader::new(pipe.try_clone()?);
-                    return Ok(Client { pipe, reader, next_id: 1 });
-                }
-                // ERROR_PIPE_BUSY: every instance is taken; the daemon creates a new one right away
-                Err(e) if e.raw_os_error() == Some(231) => {
-                    last = Some(e);
-                    std::thread::sleep(std::time::Duration::from_millis(20));
-                }
-                Err(e) => {
-                    return Err(anyhow!(
-                        "cannot reach uncoild at {path}: {e}. Is the daemon running (scheduled task \"uncoil\")?"
-                    ))
-                }
-            }
+            Err(anyhow!("uncoild's pipe stayed busy: {}", last.map(|e| e.to_string()).unwrap_or_default()))
         }
-        Err(anyhow!("uncoild's pipe stayed busy: {}", last.map(|e| e.to_string()).unwrap_or_default()))
+        #[cfg(unix)]
+        {
+            use std::os::unix::net::UnixStream;
+            let mut last = None;
+            for _ in 0..50 {
+                match UnixStream::connect(path) {
+                    Ok(stream) => {
+                        server_check::same_user(&stream).map_err(|e| {
+                            anyhow!("something else is serving the uncoil socket ({path}), not your uncoild: {e:#}")
+                        })?;
+                        let reader = std::io::BufReader::new(stream.try_clone()?);
+                        return Ok(Client { stream, reader, next_id: 1 });
+                    }
+                    Err(e) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::Interrupted) => {
+                        last = Some(e);
+                        std::thread::sleep(std::time::Duration::from_millis(20));
+                    }
+                    Err(e) => return Err(anyhow!("cannot reach uncoild at {path}: {e}. Is the daemon running?")),
+                }
+            }
+            Err(anyhow!("uncoild's socket stayed busy: {}", last.map(|e| e.to_string()).unwrap_or_default()))
+        }
     }
 
     /// Send one command and wait for its response.
@@ -750,8 +813,12 @@ impl Client {
         use std::io::Write;
         let id = self.next_id;
         self.next_id += 1;
-        let sent = self.pipe.write_all(Request::new(id, device, command).to_line().as_bytes());
-        if let Err(e) = sent.and_then(|_| self.pipe.flush()) {
+        let line = Request::new(id, device, command).to_line();
+        #[cfg(windows)]
+        let sent = self.pipe.write_all(line.as_bytes()).and_then(|_| self.pipe.flush());
+        #[cfg(unix)]
+        let sent = self.stream.write_all(line.as_bytes()).and_then(|_| self.stream.flush());
+        if let Err(e) = sent {
             // a full daemon answers the connection and closes it before reading anything: show its answer
             return match self.read_response(id) {
                 Ok(r) if !r.ok => Ok(r),
@@ -850,6 +917,55 @@ mod server_check {
             // the System process (pid 4) is not you
             assert!(super::pid_is_same_user(4).is_err());
         }
+    }
+}
+
+#[cfg(unix)]
+mod server_check {
+    use anyhow::{bail, Result};
+    use std::os::unix::io::AsRawFd;
+    use std::os::unix::net::UnixStream;
+
+    pub fn same_user(stream: &UnixStream) -> Result<()> {
+        let mine = unsafe { libc::geteuid() };
+        #[cfg(any(
+            target_os = "macos",
+            target_os = "ios",
+            target_os = "freebsd",
+            target_os = "openbsd",
+            target_os = "netbsd",
+            target_os = "dragonfly"
+        ))]
+        let theirs = {
+            let mut euid: libc::uid_t = 0;
+            let mut egid: libc::gid_t = 0;
+            if unsafe { libc::getpeereid(stream.as_raw_fd(), &mut euid, &mut egid) } != 0 {
+                bail!("cannot tell which user serves it ({})", std::io::Error::last_os_error());
+            }
+            euid
+        };
+        #[cfg(target_os = "linux")]
+        let theirs = {
+            let mut cred: libc::ucred = unsafe { std::mem::zeroed() };
+            let mut len = std::mem::size_of::<libc::ucred>() as libc::socklen_t;
+            let rc = unsafe {
+                libc::getsockopt(
+                    stream.as_raw_fd(),
+                    libc::SOL_SOCKET,
+                    libc::SO_PEERCRED,
+                    (&mut cred as *mut libc::ucred).cast(),
+                    &mut len,
+                )
+            };
+            if rc != 0 {
+                bail!("cannot tell which user serves it ({})", std::io::Error::last_os_error());
+            }
+            cred.uid
+        };
+        if theirs != mine {
+            bail!("the serving process runs as uid {theirs}, not uid {mine}");
+        }
+        Ok(())
     }
 }
 
@@ -1107,5 +1223,38 @@ mod tests {
         assert_eq!(resolve_device("RAZER-BASILISK-V3-PRO", &devs).unwrap(), "razer-basilisk-v3-pro");
         assert!(resolve_device("razer", &devs).is_err());
         assert!(resolve_device("headset", &devs).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn default_pipe_name_fits_sun_path() {
+        let p = default_pipe_name();
+        assert!(p.len() < 104, "socket path too long ({}): {p}", p.len());
+        assert!(p.ends_with("/uncoil.sock"), "{p}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn unix_socket_path_falls_back_when_too_long() {
+        use std::path::Path;
+        let short = unix_socket_path(Path::new("/tmp/short"), 501);
+        assert_eq!(short, "/tmp/short/uncoil.sock");
+
+        // Exact 95-byte path ("/tmp/" + 'a'*78 + "/uncoil.sock" = 5 + 78 + 12 = 95) stays as-is.
+        let exact_dir = format!("/tmp/{}", "a".repeat(78));
+        let exact = unix_socket_path(Path::new(&exact_dir), 501);
+        assert_eq!(exact.len(), 95);
+        assert_eq!(exact, format!("{exact_dir}/uncoil.sock"));
+
+        // 96-byte path falls back to /tmp/uncoil-<uid>/uncoil.sock.
+        let over_dir = format!("/tmp/{}", "a".repeat(79));
+        let over = unix_socket_path(Path::new(&over_dir), 501);
+        assert_eq!(over, "/tmp/uncoil-501/uncoil.sock");
+        assert!(over.len() < 104);
+
+        let long_dir = format!("/tmp/{}", "x".repeat(120));
+        let fallback = unix_socket_path(Path::new(&long_dir), 1000);
+        assert_eq!(fallback, "/tmp/uncoil-1000/uncoil.sock");
+        assert!(fallback.len() < 104);
     }
 }

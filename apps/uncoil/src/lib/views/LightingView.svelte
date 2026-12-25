@@ -20,6 +20,7 @@
 	import type { Config, LayerEffect, Mask } from '#lib/types.ts';
 
 	let { config, onstudio }: { config: Config; onstudio: () => void } = $props();
+	const isMac = typeof navigator !== 'undefined' && /Mac/i.test(navigator.userAgent);
 
 	const preview = createPreview(() => config);
 	onMount(() => preview.start());
@@ -146,7 +147,7 @@
 			chosen={chosenIds}
 			onpick={target.kind === 'lights' ? pick : undefined}
 			ondevice={zoned && target.kind !== 'lights' ? clickDevice : undefined}
-			pickLabel={target.kind === 'lights' ? 'Your desk. Click or drag to pick lights.' : 'Your desk. Click a device to give it its own effect; Ctrl-click to add another.'}
+			pickLabel={target.kind === 'lights' ? 'Your desk. Click or drag to pick lights.' : `Your desk. Click a device to give it its own effect; ${isMac ? 'Cmd-click' : 'Ctrl-click'} to add another.`}
 			onmove={(ids, dx, dy) => moveOnDesk(config, preview.state.desk, ids, dx, dy)}
 			onreset={() => resetDesk(config)}
 		/>
@@ -167,7 +168,7 @@
 				<button type="button" class="chip" aria-pressed={target.kind === 'lights'} onclick={() => choose(target.kind === 'lights' ? { kind: 'desk' } : { kind: 'lights' })}>
 					<Paintbrush size={13} />Pick lights
 				</button>
-				<span class="hint zones-hint">Or click a device on the desk; Ctrl-click to choose several</span>
+				<span class="hint zones-hint">Or click a device on the desk; {isMac ? 'Cmd-click' : 'Ctrl-click'} to choose several</span>
 			{/if}
 		</div>
 	{/if}

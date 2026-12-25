@@ -27,6 +27,14 @@ const KNOWN: &[(&str, &str)] = &[
     ("RzChromaStreamServer.exe", CHROMA),
     ("OpenRGB.exe", OPENRGB),
     ("SignalRgb.exe", SIGNALRGB),
+    ("Razer Synapse", SYNAPSE),
+    ("RazerAppEngine", SYNAPSE),
+    ("RazerGameManagerService", SYNAPSE),
+    ("Razer Elevation Service", SYNAPSE),
+    ("Razer Central", SYNAPSE),
+    ("RazerChroma", CHROMA),
+    ("OpenRGB", OPENRGB),
+    ("SignalRgb", SIGNALRGB),
 ];
 
 fn detail(app: &str) -> &'static str {
@@ -122,7 +130,47 @@ pub fn process_names() -> Vec<String> {
     out
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+pub fn process_names() -> Vec<String> {
+    extern "C" {
+        fn proc_listallpids(buffer: *mut std::ffi::c_void, buffersize: libc::c_int) -> libc::c_int;
+        fn proc_pidpath(pid: libc::c_int, buffer: *mut std::ffi::c_void, buffersize: u32) -> libc::c_int;
+        fn proc_name(pid: libc::c_int, buffer: *mut std::ffi::c_void, buffersize: u32) -> libc::c_int;
+    }
+    let mut pids = vec![0i32; 4096];
+    let bytes = unsafe { proc_listallpids(pids.as_mut_ptr().cast(), (pids.len() * std::mem::size_of::<i32>()) as _) };
+    if bytes <= 0 {
+        return vec![];
+    }
+    let count = (bytes as usize / std::mem::size_of::<i32>()).min(pids.len());
+    let mut out = Vec::with_capacity(count);
+    let mut path_buf = [0u8; 4096];
+    let mut name_buf = [0u8; 256];
+    for &pid in &pids[..count] {
+        if pid <= 0 {
+            continue;
+        }
+        let n = unsafe { proc_pidpath(pid, path_buf.as_mut_ptr().cast(), path_buf.len() as u32) };
+        if n > 0 {
+            let len = (n as usize).min(path_buf.len());
+            let full = String::from_utf8_lossy(&path_buf[..len]);
+            if let Some(base) = std::path::Path::new(full.as_ref()).file_name().and_then(|s| s.to_str()) {
+                if !base.is_empty() {
+                    out.push(base.to_owned());
+                    continue;
+                }
+            }
+        }
+        let n = unsafe { proc_name(pid, name_buf.as_mut_ptr().cast(), name_buf.len() as u32) };
+        if n > 0 {
+            let len = (n as usize).min(name_buf.len());
+            out.push(String::from_utf8_lossy(&name_buf[..len]).into_owned());
+        }
+    }
+    out
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 pub fn process_names() -> Vec<String> {
     vec![]
 }
@@ -187,5 +235,16 @@ mod tests {
         let me = std::env::current_exe().unwrap();
         let name = me.file_name().unwrap().to_string_lossy().into_owned();
         assert!(process_names().iter().any(|n| n.eq_ignore_ascii_case(&name)), "{name}");
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_snapshot_sees_this_test_and_macos_names() {
+        let me = std::env::current_exe().unwrap();
+        let name = me.file_name().unwrap().to_string_lossy().into_owned();
+        assert!(process_names().iter().any(|n| n.eq_ignore_ascii_case(&name)), "{name}");
+        let c = found(["RazerGameManagerService", "Razer Elevation Service", "OpenRGB"], false);
+        let apps: Vec<&str> = c.iter().map(|c| c.app.as_str()).collect();
+        assert_eq!(apps, [SYNAPSE, OPENRGB]);
     }
 }

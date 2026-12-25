@@ -181,8 +181,51 @@ impl Config {
     }
 
     pub fn dir() -> PathBuf {
-        let base = std::env::var_os("APPDATA").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."));
-        base.join("uncoil")
+        #[cfg(windows)]
+        {
+            let base = std::env::var_os("APPDATA").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."));
+            base.join("uncoil")
+        }
+        #[cfg(target_os = "macos")]
+        {
+            let base = std::env::var_os("HOME")
+                .map(PathBuf::from)
+                .map(|h| h.join("Library").join("Application Support"))
+                .unwrap_or_else(|| PathBuf::from("."));
+            base.join("uncoil")
+        }
+        #[cfg(all(unix, not(target_os = "macos")))]
+        {
+            let base = std::env::var_os("XDG_CONFIG_HOME")
+                .map(PathBuf::from)
+                .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))
+                .unwrap_or_else(|| PathBuf::from("."));
+            base.join("uncoil")
+        }
+    }
+
+    pub fn state_dir() -> PathBuf {
+        #[cfg(windows)]
+        {
+            let base = std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."));
+            base.join("uncoil")
+        }
+        #[cfg(target_os = "macos")]
+        {
+            let base = std::env::var_os("HOME")
+                .map(PathBuf::from)
+                .map(|h| h.join("Library").join("Application Support"))
+                .unwrap_or_else(|| PathBuf::from("."));
+            base.join("uncoil")
+        }
+        #[cfg(all(unix, not(target_os = "macos")))]
+        {
+            let base = std::env::var_os("XDG_STATE_HOME")
+                .map(PathBuf::from)
+                .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local").join("state")))
+                .unwrap_or_else(|| PathBuf::from("."));
+            base.join("uncoil")
+        }
     }
 
     pub fn path() -> PathBuf {
@@ -284,8 +327,7 @@ pub struct DeviceStatus {
 
 impl Status {
     pub fn path() -> PathBuf {
-        let base = std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."));
-        base.join("uncoil").join("status.json")
+        Config::state_dir().join("status.json")
     }
 }
 

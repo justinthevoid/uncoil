@@ -1,6 +1,6 @@
 [package]
 name = "uncoil-hid"
-description = "USB HID transport for uncoil (Razer devices) + Windows display power, key press and audio level watchers"
+description = "USB HID transport for uncoil (Razer devices) + display power, key press and audio level watchers"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -24,3 +24,6 @@ windows-sys = { version = "0.61", features = [
   "Win32_System_Threading",
   "Win32_Security",
 ] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+libc = "0.2"
