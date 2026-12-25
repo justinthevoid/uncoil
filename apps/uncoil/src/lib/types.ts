@@ -28,8 +28,19 @@ export type WheelEffect = { kind: 'wheel'; period_s: number; reverse: boolean; c
 export type ReactiveEffect = { kind: 'reactive'; color: Rgb | null; fade_s: number };
 /** A ring spreads across the desk from each pressed key. Needs key input. */
 export type RippleEffect = { kind: 'ripple'; color: Rgb | null; speed: number; width: number; fade_s: number };
-/** The desk fills left to right with the system audio level, green to yellow to red. */
-export type AudioMeterEffect = { kind: 'audio_meter'; sensitivity: number };
+export type MeterOrigin = 'left' | 'center';
+export type MeterPalette = 'meter' | 'single' | 'rainbow';
+export type MeterBackground = 'transparent' | 'off' | 'color';
+/** The desk (or targeted device) fills with the system audio level. */
+export type AudioMeterEffect = {
+	kind: 'audio_meter';
+	sensitivity: number;
+	origin: MeterOrigin;
+	palette: MeterPalette;
+	color: Rgb | null;
+	background: MeterBackground;
+	background_color: Rgb | null;
+};
 /** A layered composition (Chroma Studio style), bottom layer first. */
 export type StudioEffect = { kind: 'studio'; layers: StudioLayer[] };
 

@@ -9,6 +9,10 @@ may change config and device-file formats; such changes are called out under **C
 
 ### Added
 
+- **Audio meter options and device-scoped Studio bounds.** The audio meter now supports `origin` (`left` or
+  `center`), `palette` (`meter`, `single` with `color`, or `rainbow`), and `background` (`transparent`,
+  `off`, or `color` with `background_color`), with matching controls in Effect settings. Studio layers masked
+  to devices or keys now measure against the targeted devices' bounds instead of the whole desk.
 - **Leave a PC device to its own software.** On the app's PC page, choose a device and pick "Leave it to its
   own software" (it lands in `openrgb.live.exclude`; "Light it again" undoes it). Besides no longer sending it
   frames, uncoil's OpenRGB now turns off any detector whose name the exclusion matches and restarts, so
@@ -52,6 +56,8 @@ may change config and device-file formats; such changes are called out under **C
 
 ### Changed
 
+- **`Kind::Other` default placement.** Soundbars and other `Kind::Other` devices without a saved placement
+  now default centred above the keyboard, falling back to `(8.125, -3.0)` when no keyboard is on the desk.
 - **Website:** a new landing page, "Uncoiling". The desk's 113 real LEDs start wound into the uncoil spiral,
   unwind onto their measured positions as you scroll, and the app's own traced device drawings draw themselves
   in before the wave switches on; the same points then carry the measured numbers, one field across the desk,

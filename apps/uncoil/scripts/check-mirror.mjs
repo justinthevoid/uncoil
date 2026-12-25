@@ -19,7 +19,7 @@ const { PROGRAMS } = await import('../src/lib/mock/programs.ts');
 const problems = [];
 
 // effect.ts: colours within one step per channel
-const inputs = { presses: fx.inputs.presses, audio: fx.inputs.audio, bounds: fx.inputs.bounds, keyboardCenter: fx.inputs.keyboard_center };
+const inputs = { presses: fx.inputs.presses, audio: fx.inputs.audio, bounds: fx.inputs.bounds, deviceBounds: fx.inputs.device_bounds, keyboardCenter: fx.inputs.keyboard_center };
 let samples = 0;
 for (const s of fx.samples) {
 	fx.times.forEach((t, i) => {
