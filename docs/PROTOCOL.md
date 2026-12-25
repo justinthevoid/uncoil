@@ -29,7 +29,9 @@ Status words used below: **verified** (sent by uncoil or its scripts and confirm
 
 ## Transport
 
-One 90-byte **feature report**, written with report id `0` (91 bytes through hidapi).
+One 90-byte **feature report**, written with report id `0` (91 bytes through hidapi) on almost all devices.
+Some devices require a non-zero HID feature `report_id` in byte 0 on both send and receive (for example
+`0x07` on the Leviathan V2 X `0x054A`, verified 2026-12-25; prior art OpenRazer PR #2903 and OpenRGB).
 
 | offset | field | notes |
 |---:|---|---|
@@ -123,12 +125,16 @@ read-only check.
 | class/id | name | args → reply | notes |
 |---|---|---|---|
 | `02/14` / `02/94` | scroll mode | `[1, 0 tactile / 1 free spin]`; the get sends `[1]` | |
+| `02/30` / `02/B0` | scroll mode (HyperScroll Gen-2) | `[1, 0 tactile / 1 free spin / 2 precision tactile]`; the get sends `[1]` | read on Naga V3 Pro (`0x00E7`, `0x00E8`, 2026-12-25); prior art OpenRazer PR #2945 |
 | `02/16` / `02/96` | scroll acceleration | `[1, 0 off / 1 on]` | |
 | `02/17` / `02/97` | Smart Reel | `[1, 0 off / 1 on]` | switches to free spin when the wheel is flicked fast |
 
 Every command has size 2 and the reply carries the value in argument 1. Argument 0 is `1` (VARSTORE): the
 value is stored in the mouse, so every set is an onboard write. OpenRazer sends them with the endpoint's
 default transaction id (`0x1F` on the Basilisk V3 Pro); device files can move them with the `scroll` group.
+HyperScroll Gen-2 devices set `v2_mode = true` in `[scroll]`, which switches only scroll mode to
+`02/30`/`02/B0` (still in the `scroll` transaction-id group) while leaving `02/16`/`02/96` and `02/17`/`02/97`
+unchanged.
 Related, from Synapse's logs: the Basilisk's scroll-mode button (`02/84` id 106), function 18
 `ScrollWheelMode` and input event `57` (notch / free spin) in [Input reports](#input-reports-keyboard-vendor-collection).
 
@@ -212,6 +218,21 @@ What each device runs:
 Verified on hardware (2026-10-07), session-only: static red on the Goliathus, spectrum on the BlackWidow and
 green breathing on the Basilisk V3 Pro each showed as expected, and `uncoil effect software` brought the
 streamed effect back. The other effects and onboard storage (`--onboard --write`) are not yet verified.
+
+`0F/80` returns 5-byte records `[led, ?, ?, rows, cols]` terminated by an empty `led = 0` record (`0x0`
+dimensions). Some devices report whole-device region `led = 0` with non-zero dimensions before the zero
+padding, so parsers must check `rows`/`cols` rather than stopping on `led == 0` alone.
+
+### Additional devices probed (2026-12-25)
+
+Read-only checks and live per-LED lighting were run against three experimental devices (onboard writes remain
+gated in `devices/experimental/`):
+
+| device | USB | transport / matrix | verified findings |
+|---|---|---|---|
+| Leviathan V2 X | `0x054A` (wired) | interface 0, usage `0x0C`/`0x01`, feature `report_id = 0x07`, txn `0x1F` | `0F/80` returns `[0, 0x32, 0x03, 1, 14]` (whole-device `led = 0`, 1×14 zones); live lighting and 2/2 read-only checks passed |
+| Huntsman V3 Pro Low-profile TKL 8KHz | `0x02E6` (wired) | interface 3, usage `0x0C`/`0x01`, txn `0x1F` (frame/effect `0x3F`, device `0xFF`) | firmware 1.01; `0F/80` reports region `led = 5` as 6×18; live lighting and 4/4 read-only checks passed; physical LED column alignment and onboard writes unconfirmed |
+| Naga V3 Pro | `0x00E7` (wired), `0x00E8` (dongle) | both interface 3, usage `0x01`/`0x03`, txn `0x1F` (dongle `reply_wait_us = 99900`) | 1×3 lighting (Logo, Scroll Wheel, Numpad); HyperScroll Gen-2 `02/30`/`02/B0` with mode `2` = precision tactile; live lighting and 8/8 read-only checks passed on both endpoints |
 
 ## Input reports (keyboard, vendor collection)
 

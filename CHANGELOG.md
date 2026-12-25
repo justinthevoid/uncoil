@@ -22,6 +22,14 @@ may change config and device-file formats; such changes are called out under **C
   again. Changes wait for two looks in a row to agree, so a program starting up costs one OpenRGB restart.
   The PC page lists the devices under "Run by other software". This replaces the single "skip RAM while
   iCUE runs" rule, which also stays covered: iCUE claims all RAM.
+- **Three new experimental devices:** Razer Naga V3 Pro (`0x00E7` wired and `0x00E8` dongle), Razer Huntsman
+  V3 Pro Low-profile Tenkeyless 8KHz (`0x02E6`, with keyboard case art), and Razer Leviathan V2 X (`0x054A`).
+  Live lighting and read-only checks passed on hardware (2026-12-25); they remain in `devices/experimental/`
+  with onboard writes gated.
+- **Protocol extensions:** per-endpoint HID feature `report_id` (used by Leviathan V2 X on `0x07`), support
+  for `0F/80` whole-device lighting regions with `led = 0` and non-zero dimensions, and HyperScroll Gen-2
+  scroll mode support (`[scroll] v2_mode = true`, `02/30` / `02/B0`, `precision_tactile` / `precision-tactile`
+  in the daemon, CLI, and Performance view).
 - **Who lights it, per PC device.** The PC page's new "Who lights it" choice pins a device: Automatic (the
   table above decides), uncoil always (even while a program that claims it runs), or a program while it runs,
   for when a program lights more than its own make, such as iCUE driving an ASUS motherboard through its
@@ -37,6 +45,8 @@ may change config and device-file formats; such changes are called out under **C
   `2`), the daemon drives only uncoil's own server, and a second OpenRGB beside it shows as a conflict.
 - **Turning live OpenRGB off closes OpenRGB** within a couple of seconds, instead of leaving it holding the
   devices until sign-out.
+- **Onboard effects wording** now shows "mat" only for `mousemat` devices and "device" for `other` and
+  `headset` devices.
 - **iCUE starting after uncoil** now makes live mode let go of the RAM within a few seconds; it was checked
   only when the daemon connected to OpenRGB, so RAM could be written by both.
 
