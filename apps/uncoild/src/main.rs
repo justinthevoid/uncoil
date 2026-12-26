@@ -65,6 +65,8 @@ struct Shared {
     wake: AtomicU32,
     t0: Instant,
     open_paths: Mutex<HashSet<CString>>,
+    /// HID device paths seen on the bus during the latest rescan (used to detect disconnects while idle).
+    present_paths: Mutex<HashSet<CString>>,
     stats: Mutex<HashMap<CString, DeviceStatus>>,
     /// Connected devices, for the control pipe.
     registry: Arc<control::Registry>,
@@ -210,6 +212,7 @@ fn main() -> Result<()> {
         wake: AtomicU32::new(0),
         t0: Instant::now(),
         open_paths: Mutex::new(HashSet::new()),
+        present_paths: Mutex::new(HashSet::new()),
         stats: Mutex::new(HashMap::new()),
         registry,
         journal: Arc::new(exec::Journal { path: Some(exec::Journal::default_path()) }),
@@ -294,7 +297,10 @@ fn main() -> Result<()> {
         if last_scan.is_none_or(|t| now.duration_since(t) >= RESCAN) {
             last_scan = Some(now);
             let skip = shared.open_paths.lock().unwrap().clone();
-            for cand in transport::discover(&mut api, &defs, &skip) {
+            let candidates = transport::discover(&mut api, &defs, &skip);
+            let present: HashSet<CString> = api.device_list().map(|i| i.path().to_owned()).collect();
+            *shared.present_paths.lock().unwrap() = present;
+            for cand in candidates {
                 let name = cand.def.name.clone();
                 let pid = cand.endpoint.product_id;
                 match LiveDevice::open(&api, cand) {
@@ -380,12 +386,19 @@ fn spawn_renderer(shared: Arc<Shared>, mut dev: LiveDevice) {
             // feature-only devices (no lighting) are only served commands, never frames
             let streams = def.streams_frames();
             let names: Vec<Vec<String>> = def.matrix.as_ref().map(|m| m.names.clone()).unwrap_or_default();
+            let (rows, cols) = def.matrix.as_ref().map_or((0, 0), |m| (m.rows, m.cols));
+            let mut next_frame: Vec<[u8; 3]> = Vec::with_capacity(rows * cols);
+            let mut deduper = FrameDeduper::default();
             let mut dark_frames = 0u32;
             let mut frames = 0u32;
             let mut fps_window = Instant::now();
             loop {
                 let start = Instant::now();
                 let cfg = shared.config();
+                if !shared.present_paths.lock().unwrap().contains(&dev.path) {
+                    log::line(&format!("lost {} (disconnected)", dev.def.name));
+                    break;
+                }
                 let g = shared.generation.load(Ordering::Relaxed);
                 let dg = shared.desk_generation.load(Ordering::Relaxed);
                 if g != gen || dg != desk_gen {
@@ -400,6 +413,7 @@ fn spawn_renderer(shared: Arc<Shared>, mut dev: LiveDevice) {
                         *hw_state.lock().unwrap() = None;
                         hw_dark = false;
                         needs_prepare = true;
+                        deduper.invalidate();
                     }
                 }
                 let w = shared.wake.load(Ordering::Relaxed);
@@ -411,7 +425,10 @@ fn spawn_renderer(shared: Arc<Shared>, mut dev: LiveDevice) {
                                 log::line(&format!("firmware effect on {} after wake failed: {e:#}", dev.def.name));
                             }
                         }
-                        None => needs_prepare = true,
+                        None => {
+                            needs_prepare = true;
+                            deduper.invalidate();
+                        }
                     }
                 }
                 if needs_prepare && hw.is_none() {
@@ -419,6 +436,7 @@ fn spawn_renderer(shared: Arc<Shared>, mut dev: LiveDevice) {
                     if matches!(res, Ok(uncoil_core::proto::Status::Ok)) {
                         needs_prepare = false;
                         prepare_failing = false;
+                        deduper.invalidate();
                     } else if !prepare_failing {
                         prepare_failing = true;
                         let why = match res {
@@ -430,6 +448,10 @@ fn spawn_renderer(shared: Arc<Shared>, mut dev: LiveDevice) {
                 }
                 let level = shared.level();
                 let dark = level <= 0.0;
+                if !dark && dark_frames > 0 {
+                    dark_frames = 0;
+                    deduper.invalidate();
+                }
                 if hw.is_some() || !streams {
                     // no frames go out, so check now and then that the device is still there
                     if last_ping.elapsed() >= Duration::from_secs(2) {
@@ -463,30 +485,30 @@ fn spawn_renderer(shared: Arc<Shared>, mut dev: LiveDevice) {
                     }
                 } else if streams && (!dark || dark_frames < 3) {
                     // once faded out, send a few black frames and then idle (the device holds the frame); only
-                    // frames that went out count, so a skipped one (lock busy) does not leave the lights on
+                    // frames that went out count, so a skipped one (lock busy) does not leave the lights on.
+                    // When awake, skip frames identical to the last confirmed one so static effects stop
+                    // sending HID feature reports.
                     let t = shared.t0.elapsed().as_secs_f32();
                     let presses = if cfg.effect.uses_keys() { shared.inputs.presses(t) } else { Vec::new() };
                     let desk = shared.inputs.desk();
                     let inputs = desk.inputs(&presses, shared.inputs.audio());
                     let frame = cfg.effect.at_with(t, cfg.saturation, cfg.brightness * level, &inputs);
-                    let res =
-                        dev.send_frame(|r, c| match positions.get(r).and_then(|row| row.get(c)).copied().flatten() {
-                            Some((x, y)) => frame.color_led(&def.id, &names[r][c], x, y).bytes(),
-                            None => [0, 0, 0],
-                        });
-                    match res {
-                        Ok(sent) => {
-                            frames += sent as u32;
-                            dark_frames += (dark && sent) as u32;
-                        }
-                        Err(e) => {
-                            log::line(&format!("lost {} ({e:#})", dev.def.name));
-                            break;
+                    render_matrix_into(rows, cols, &positions, &names, &def.id, &frame, &mut next_frame);
+                    if deduper.should_send(&next_frame, dark) {
+                        match dev.send_frame(|r, c| next_frame[r * cols + c]) {
+                            Ok(sent) => {
+                                if sent {
+                                    deduper.record(&next_frame);
+                                }
+                                frames += sent as u32;
+                                dark_frames += (dark && sent) as u32;
+                            }
+                            Err(e) => {
+                                log::line(&format!("lost {} ({e:#})", dev.def.name));
+                                break;
+                            }
                         }
                     }
-                }
-                if !dark {
-                    dark_frames = 0;
                 }
 
                 let el = fps_window.elapsed();
@@ -539,6 +561,7 @@ fn spawn_renderer(shared: Arc<Shared>, mut dev: LiveDevice) {
                                 exec::Lighting::Software => {
                                     *hw_state.lock().unwrap() = None;
                                     hw = None;
+                                    deduper.invalidate();
                                 }
                                 exec::Lighting::Unchanged => {}
                             }
@@ -637,6 +660,99 @@ fn mtime(p: &std::path::Path) -> Option<SystemTime> {
     std::fs::metadata(p).and_then(|m| m.modified()).ok()
 }
 
+/// Tracks the last fully sent RGB frame so unchanged frames on static devices are skipped.
+#[derive(Default)]
+struct FrameDeduper {
+    last: Option<Vec<[u8; 3]>>,
+}
+
+impl FrameDeduper {
+    fn invalidate(&mut self) {
+        self.last = None;
+    }
+
+    fn should_send(&self, next: &[[u8; 3]], dark: bool) -> bool {
+        dark || self.last.as_deref() != Some(next)
+    }
+
+    fn record(&mut self, sent: &[[u8; 3]]) {
+        match &mut self.last {
+            Some(buf) => {
+                buf.clear();
+                buf.extend_from_slice(sent);
+            }
+            None => self.last = Some(sent.to_vec()),
+        }
+    }
+}
+
+fn render_matrix_into(
+    rows: usize,
+    cols: usize,
+    positions: &[Vec<Option<(f32, f32)>>],
+    names: &[Vec<String>],
+    dev_id: &str,
+    frame: &uncoil_core::effect::Frame<'_>,
+    out: &mut Vec<[u8; 3]>,
+) {
+    out.clear();
+    for (r, name_row) in names.iter().enumerate().take(rows) {
+        let pos_row = positions.get(r);
+        for (c, name) in name_row.iter().enumerate().take(cols) {
+            let rgb = match pos_row.and_then(|row| row.get(c)).copied().flatten() {
+                Some((x, y)) => frame.color_led(dev_id, name, x, y).bytes(),
+                None => [0, 0, 0],
+            };
+            out.push(rgb);
+        }
+    }
+}
+
 fn unix_now() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use uncoil_core::color::Rgb;
+    use uncoil_core::effect::{Effect, Inputs};
+
+    #[test]
+    fn frame_deduper_skips_unchanged_and_tracks_confirmations() {
+        let mut d = FrameDeduper::default();
+        let a = [[1, 2, 3], [4, 5, 6]];
+        let b = [[1, 2, 3], [4, 5, 7]];
+        // Initial frame must send; skipping record (e.g. lock busy) retries it next tick.
+        assert!(d.should_send(&a, false));
+        assert!(d.should_send(&a, false));
+        d.record(&a);
+        // Same frame is skipped once confirmed.
+        assert!(!d.should_send(&a, false));
+        // Any pixel change triggers a send.
+        assert!(d.should_send(&b, false));
+        d.record(&b);
+        assert!(!d.should_send(&b, false));
+        // While dark, send up to dark_frames even if identical.
+        assert!(d.should_send(&b, true));
+        // Invalidation forces the next frame to resend.
+        d.invalidate();
+        assert!(d.should_send(&b, false));
+    }
+
+    #[test]
+    fn render_matrix_into_maps_positions_and_reuses_buffer() {
+        let positions = vec![vec![Some((1.0, 2.0)), None], vec![None, Some((3.0, 4.0))]];
+        let names = vec![vec!["A".into(), String::new()], vec![String::new(), "B".into()]];
+        let mut out = vec![[9, 9, 9]; 10];
+        let inputs = Inputs::default();
+        let red = Effect::Static { color: Rgb(255, 0, 0) };
+        let f1 = red.at_with(0.0, 1.0, 1.0, &inputs);
+        render_matrix_into(2, 2, &positions, &names, "dev", &f1, &mut out);
+        assert_eq!(out, vec![[255, 0, 0], [0, 0, 0], [0, 0, 0], [255, 0, 0]]);
+        let blue = Effect::Static { color: Rgb(0, 0, 255) };
+        let f2 = blue.at_with(0.0, 1.0, 1.0, &inputs);
+        render_matrix_into(2, 2, &positions, &names, "dev", &f2, &mut out);
+        assert_eq!(out, vec![[0, 0, 255], [0, 0, 0], [0, 0, 0], [0, 0, 255]]);
+    }
 }
