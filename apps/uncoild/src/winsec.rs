@@ -24,7 +24,9 @@ pub fn elevated() -> bool {
     ELEVATED.load(Ordering::Relaxed)
 }
 
-pub use imp::{admin_only_dir, enforce_redirection_trust, session_id, system_dir};
+pub use imp::{admin_only_dir, enforce_redirection_trust};
+#[cfg(windows)]
+pub use imp::{session_id, system_dir};
 
 /// Is `path` itself a reparse point (junction, symlink, mount point)? Missing paths are not.
 pub fn is_reparse_point(path: &Path) -> bool {
@@ -285,7 +287,51 @@ mod imp {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(unix)]
+mod imp {
+    use super::refused;
+    use std::fs::{File, OpenOptions};
+    use std::io;
+    use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+    use std::path::Path;
+
+    pub fn is_elevated() -> bool {
+        unsafe { libc::geteuid() == 0 }
+    }
+    pub fn enforce_redirection_trust() -> io::Result<()> {
+        Ok(())
+    }
+    pub fn open_checked(mut o: OpenOptions, path: &Path) -> io::Result<File> {
+        let f = o.custom_flags(libc::O_NOFOLLOW).open(path)?;
+        let meta = f.metadata()?;
+        if meta.file_type().is_symlink() {
+            return Err(refused(path, "is a link"));
+        }
+        if meta.nlink() > 1 {
+            return Err(refused(path, "has other hard links"));
+        }
+        Ok(f)
+    }
+    pub fn admin_only_dir(dir: &Path) -> Result<(), String> {
+        if !dir.is_dir() {
+            return Err(format!("{} does not exist", dir.display()));
+        }
+        if super::is_reparse_point(dir) {
+            return Err(format!("{} is a junction or link", dir.display()));
+        }
+        let meta = std::fs::symlink_metadata(dir)
+            .map_err(|e| format!("cannot read the permissions of {} ({e})", dir.display()))?;
+        if meta.uid() != 0 {
+            return Err(format!("{} is not owned by root", dir.display()));
+        }
+        if meta.mode() & 0o022 != 0 {
+            return Err(format!("{} can be changed by non-administrators", dir.display()));
+        }
+        Ok(())
+    }
+}
+
+#[cfg(not(any(windows, unix)))]
 mod imp {
     use std::path::{Path, PathBuf};
     pub fn is_elevated() -> bool {
@@ -339,6 +385,52 @@ mod tests {
         assert!(e.to_string().contains("hard links"), "{e}");
         std::fs::remove_file(real.join("other")).unwrap();
         assert!(imp::open_checked(o, &file).is_ok());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+}
+
+#[cfg(all(test, unix))]
+mod unix_tests {
+    use super::*;
+
+    #[test]
+    fn open_checked_refuses_symlinks_and_hard_links() {
+        let base = std::env::temp_dir().join(format!("uncoil-test-winsec-open-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        let target = base.join("uncoild.log");
+        let symlink = base.join("sym.log");
+        let hard = base.join("hard.log");
+        std::fs::write(&target, b"x").unwrap();
+        std::os::unix::fs::symlink(&target, &symlink).unwrap();
+        std::fs::hard_link(&target, &hard).unwrap();
+
+        let mut o = std::fs::OpenOptions::new();
+        o.append(true).create(true);
+        assert!(imp::open_checked(o.clone(), &symlink).is_err(), "symlink must be refused via O_NOFOLLOW");
+        let err = imp::open_checked(o.clone(), &target).unwrap_err();
+        assert!(err.to_string().contains("hard links"), "{err}");
+
+        std::fs::remove_file(&hard).unwrap();
+        assert!(imp::open_checked(o, &target).is_ok());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn admin_only_dir_refuses_user_owned_and_bad_dirs() {
+        let base = std::env::temp_dir().join(format!("uncoil-test-winsec-dir-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let dir = base.join("real");
+        let link = base.join("link");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::os::unix::fs::symlink(&dir, &link).unwrap();
+
+        if unsafe { libc::geteuid() } != 0 {
+            let err = imp::admin_only_dir(&dir).unwrap_err();
+            assert!(err.contains("not owned by root"), "{err}");
+        }
+        assert!(imp::admin_only_dir(&base.join("missing")).unwrap_err().contains("does not exist"));
+        assert!(imp::admin_only_dir(&link).unwrap_err().contains("junction or link"));
         let _ = std::fs::remove_dir_all(&base);
     }
 }

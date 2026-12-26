@@ -43,6 +43,8 @@
   ],
   "connected": true,
   "dial_modes": [],
+  "dpi_step": 50,
+  "dpi_storage": "nostore",
   "features": [
     "lighting",
     "hw_effects",
@@ -136,6 +138,10 @@
   "kind": "mouse",
   "name": "Razer Basilisk V3 Pro",
   "probed": null,
+  "scroll_modes": [
+    "tactile",
+    "free_spin"
+  ],
   "support": "supported",
   "unverified": [
     "power",

@@ -1,28 +1,37 @@
 <script lang="ts">
-	import { onMount } from 'svelte';
-	import { ChevronRight, ExternalLink } from '@lucide/svelte';
+	import { onMount, untrack } from 'svelte';
+	import { ChevronRight, ExternalLink, Zap } from '@lucide/svelte';
 	import Workspace from '#lib/components/Workspace.svelte';
 	import { pageTitle } from '#lib/pages.ts';
 	import { getDesk, openExternal } from '#lib/api.ts';
 	import { app, deskSources } from '#lib/state.svelte.ts';
-	import { pipe, loadDevices, shortName } from '#lib/daemon.svelte.ts';
+	import { batteryFor, pipe, loadDevices, shortName } from '#lib/daemon.svelte.ts';
 	import { EXPERIMENTAL, EXPERIMENTAL_TEXT, SUPPORT_URL, productId } from '#lib/checks.ts';
 	import type { Config, DeskDevice, DeviceKind } from '#lib/types.ts';
 
 	let { config, onopen }: { config: Config; onopen: (id: string) => void } = $props();
 
 	let desk = $state<DeskDevice[]>([]);
-	onMount(async () => {
-		const src = deskSources();
-		desk = await getDesk($state.snapshot(config) as Config, src.connected, src.external);
+	const deskKey = $derived(deskSources().key);
+	const placements = $derived(JSON.stringify(config.desk ?? {}));
+	$effect(() => {
+		deskKey;
+		placements;
+		const src = untrack(deskSources);
+		const cfg = untrack(() => $state.snapshot(config)) as Config;
+		getDesk(cfg, src.connected, src.external)
+			.then((d) => (desk = d))
+			.catch(() => (desk = []));
+	});
+	onMount(() => {
 		if (!pipe.loaded) loadDevices();
 	});
 
 	const kind: Record<string, string> = { keyboard: 'Keyboard', mouse: 'Mouse', mousemat: 'Mouse mat', headset: 'Headset', other: 'Device' };
 	// Desk devices, then connected devices with no lighting layout (they have no place on the desk).
 	const all = $derived([
-		...desk.filter((d) => !d.id.startsWith('openrgb:')).map((d) => ({ id: d.id, name: d.name, kind: d.kind as DeviceKind, leds: (d.kind === 'mousemat' ? 1 : d.shapes.length) as number | null })),
-		...pipe.devices.filter((p) => !desk.some((d) => d.id === p.id)).map((p) => ({ id: p.id, name: p.name, kind: p.kind, leds: null }))
+		...desk.filter((d) => !d.id.startsWith('openrgb:')).map((d) => ({ id: d.id, name: d.name, kind: d.kind as DeviceKind, leds: d.shapes.length as number | null })),
+		...pipe.devices.filter((p) => app.status?.devices.some((x) => x.id === p.id) && !desk.some((d) => d.id === p.id)).map((p) => ({ id: p.id, name: p.name, kind: p.kind, leds: null }))
 	]);
 	const rows = $derived(
 		all.map((d) => {
@@ -35,12 +44,19 @@
 				live: !!s,
 				errors: s?.errors ?? 0,
 				link: s?.connection ? s.connection[0].toUpperCase() + s.connection.slice(1) : '—',
+				battery: s ? batteryFor(d.id) : null,
 				leds: d.leds
 			};
 		})
 	);
 	const unknown = $derived(app.status?.unknown_devices ?? []);
-	const connected = $derived(rows.filter((r) => r.live).length);
+	const subtitle = $derived(
+		!app.status
+			? 'The engine isn’t running, so no devices are detected.'
+			: rows.length === 0 && unknown.length === 0
+				? 'No supported Razer devices detected. Plugged-in devices are picked up within a few seconds.'
+				: `${rows.length} ${rows.length === 1 ? 'device' : 'devices'} connected. Plugged-in devices are picked up within a few seconds.`
+	);
 
 	// The PC's other lighting, driven live through OpenRGB (Settings turns it on).
 	const orgb = $derived(app.status?.openrgb ?? null);
@@ -57,31 +73,47 @@
 	});
 </script>
 
-<Workspace
-	title={pageTitle('devices')}
-	subtitle={app.status ? `${connected} of ${rows.length} connected. Unplugged devices are picked up again within a few seconds.` : 'The engine isn’t running, so connection status is unknown.'}
->
-	<div class="table" role="table" aria-label="Devices">
-		<div class="tr th" role="row">
-			<span role="columnheader">Device</span><span role="columnheader">Status</span><span role="columnheader">Link</span><span role="columnheader" class="r">LEDs</span><span></span>
+<Workspace title={pageTitle('devices')} {subtitle}>
+	{#if rows.length || unknown.length}
+		<div class="table" role="table" aria-label="Devices">
+			<div class="tr th" role="row">
+				<span role="columnheader">Device</span><span role="columnheader">Status</span><span role="columnheader">Link</span><span role="columnheader" class="r">LEDs</span><span></span>
+			</div>
+			{#each rows as r (r.id)}
+				<!-- a real button in the first cell, stretched over the row, so the row keeps its table role -->
+				<div class="tr link" role="row">
+					<span role="cell"><button type="button" class="open" onclick={() => onopen(r.id)}><b>{r.name}</b></button><small>{r.kind}{#if r.experimental}<span class="exp" title={EXPERIMENTAL_TEXT}>{EXPERIMENTAL}</span>{/if}</small></span>
+					<span role="cell" class="status"><span class="dot" class:on={r.live} class:warn={r.errors > 0}></span>{!app.status ? 'Unknown' : !r.live ? 'Not connected' : r.errors ? `${r.errors} error${r.errors === 1 ? '' : 's'}` : 'Connected'}</span>
+					<span role="cell" class="link-cell">
+						<span>{r.link}</span>
+						{#if r.battery && r.battery.battery_pct !== null}
+							{@const low = r.battery.battery_pct < 20 && r.battery.charging !== true}
+							<span
+								class="bat num"
+								class:low
+								aria-label={r.battery.charging === true ? `${r.battery.battery_pct}% charging` : `${r.battery.battery_pct}% battery`}
+							>
+								{#if r.battery.charging === true}<Zap size={10} strokeWidth={2.2} aria-hidden="true" />{/if}{r.battery.battery_pct}%
+							</span>
+						{/if}
+					</span>
+					<span role="cell" class="r num">{r.leds ?? 'None'}</span>
+					<span class="go" aria-hidden="true"><ChevronRight size={16} /></span>
+				</div>
+			{/each}
+			{#each unknown as u (u.product_id)}
+				<div class="tr unknown" role="row">
+					<span role="cell" class="span"><b>A Razer device uncoil doesn't know yet (product ID {productId(u.product_id)}).</b><small>It's connected, but there's no device file for it, so uncoil leaves it alone.</small></span>
+					<span role="cell" class="ask"><button type="button" class="btn-quiet" onclick={() => openExternal(SUPPORT_URL)}>Ask for support<ExternalLink size={14} /></button></span>
+				</div>
+			{/each}
 		</div>
-		{#each rows as r (r.id)}
-			<!-- a real button in the first cell, stretched over the row, so the row keeps its table role -->
-			<div class="tr link" role="row">
-				<span role="cell"><button type="button" class="open" onclick={() => onopen(r.id)}><b>{r.name}</b></button><small>{r.kind}{#if r.experimental}<span class="exp" title={EXPERIMENTAL_TEXT}>{EXPERIMENTAL}</span>{/if}</small></span>
-				<span role="cell" class="status"><span class="dot" class:on={r.live} class:warn={r.errors > 0}></span>{!app.status ? 'Unknown' : !r.live ? 'Not connected' : r.errors ? `${r.errors} error${r.errors === 1 ? '' : 's'}` : 'Connected'}</span>
-				<span role="cell">{r.link}</span>
-				<span role="cell" class="r num">{r.leds ?? 'None'}</span>
-				<span class="go" aria-hidden="true"><ChevronRight size={16} /></span>
-			</div>
-		{/each}
-		{#each unknown as u (u.product_id)}
-			<div class="tr unknown" role="row">
-				<span role="cell" class="span"><b>A Razer device uncoil doesn't know yet (product ID {productId(u.product_id)}).</b><small>It's connected, but there's no device file for it, so uncoil leaves it alone.</small></span>
-				<span role="cell" class="ask"><button type="button" class="btn-quiet" onclick={() => openExternal(SUPPORT_URL)}>Ask for support<ExternalLink size={14} /></button></span>
-			</div>
-		{/each}
-	</div>
+	{:else}
+		<div class="empty">
+			<p class="empty-title">{app.status ? 'No devices detected' : 'Engine isn’t running'}</p>
+			<p class="empty-note">{app.status ? 'Connect a Razer device and it will appear here automatically.' : 'Start uncoild to detect connected Razer devices.'}</p>
+		</div>
+	{/if}
 
 	{#if orgb && orgb.state !== 'off'}
 		<section class="orgb" aria-labelledby="orgb-title">
@@ -172,6 +204,32 @@
 		align-items: center;
 		gap: 8px;
 	}
+	.link-cell {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 6px;
+	}
+	.bat {
+		display: inline-flex;
+		align-items: center;
+		gap: 2px;
+		height: 18px;
+		padding: 0 5px;
+		border: var(--hair);
+		border-radius: var(--radius-sm);
+		background: var(--color-raised);
+		color: var(--color-ink-2);
+		font-size: 11px;
+		font-weight: 500;
+		line-height: 1;
+		white-space: nowrap;
+	}
+	.bat.low {
+		border-color: var(--color-warn);
+		color: var(--color-warn);
+		font-weight: 600;
+	}
 	.dot {
 		width: 7px;
 		height: 7px;
@@ -234,5 +292,23 @@
 	}
 	.ask {
 		justify-self: end;
+	}
+	.empty {
+		display: grid;
+		gap: 4px;
+		max-width: 900px;
+		padding: 28px 24px;
+		border: var(--hair);
+		border-radius: var(--radius-lg);
+		background: var(--color-surface);
+	}
+	.empty-title {
+		margin: 0;
+		font-weight: 600;
+	}
+	.empty-note {
+		margin: 0;
+		color: var(--color-ink-3);
+		font-size: 12px;
 	}
 </style>

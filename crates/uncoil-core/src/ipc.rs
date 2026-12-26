@@ -16,6 +16,7 @@
 
 pub use crate::config::UnknownDevice;
 use crate::device::{DeviceDef, Kind, Support};
+use crate::features::actuation::ActuationThreshold;
 use crate::features::dial::DialMode;
 use crate::features::hw_effect::{HwEffect, Region, Storage};
 use crate::features::keymap::{Function, Layer};
@@ -28,6 +29,42 @@ use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 
 pub const PIPE_NAME: &str = r"\\.\pipe\uncoil";
+
+#[cfg(unix)]
+fn unix_socket_path(state_dir: &std::path::Path, uid: u32) -> String {
+    let p = state_dir.join("uncoil.sock");
+    let s = p.to_string_lossy();
+    // macOS sockaddr_un.sun_path holds at most 104 bytes including NUL.
+    if s.len() <= 95 {
+        s.into_owned()
+    } else {
+        format!("/tmp/uncoil-{uid}/uncoil.sock")
+    }
+}
+
+/// Default control channel path: Windows named pipe or Unix domain socket.
+pub fn default_pipe_name() -> String {
+    #[cfg(windows)]
+    {
+        PIPE_NAME.to_string()
+    }
+    #[cfg(unix)]
+    {
+        unix_socket_path(&crate::config::Config::state_dir(), unsafe { libc::geteuid() })
+    }
+}
+
+/// Default control channel path for `uncoild --fake`.
+pub fn fake_pipe_name() -> String {
+    #[cfg(windows)]
+    {
+        r"\\.\pipe\uncoil-fake".to_string()
+    }
+    #[cfg(unix)]
+    {
+        format!("/tmp/uncoil-{}/uncoil-fake.sock", unsafe { libc::geteuid() })
+    }
+}
 /// Longest request line the daemon accepts.
 pub const MAX_LINE: usize = 64 * 1024;
 /// Longest response line a client accepts (the largest real answer, every known device's capabilities, is
@@ -281,6 +318,45 @@ pub struct ScrollSetArgs {
     pub write: bool,
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct ActuationDumpArgs {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile: Option<u8>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ActuationGetArgs {
+    pub key: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile: Option<u8>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ActuationSetArgs {
+    /// Target onboard profile (pinned before confirmation).
+    pub profile: u8,
+    #[serde(default)]
+    pub all: bool,
+    #[serde(default)]
+    pub keys: Vec<String>,
+    /// Press depth in tenths of a millimetre (`12` = `1.2 mm`).
+    pub tenths: u8,
+    #[serde(default)]
+    pub write: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ActuationResetArgs {
+    /// Target onboard profile (pinned before confirmation).
+    pub profile: u8,
+    #[serde(default)]
+    pub all: bool,
+    #[serde(default)]
+    pub keys: Vec<String>,
+    #[serde(default)]
+    pub write: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct EffectHwArgs {
     /// Spec string, e.g. `"wave left"`, `"static #ff0000"`.
@@ -362,6 +438,10 @@ commands! {
     PowerSet(PowerSetArgs) = "power.set",
     ScrollGet = "scroll.get",
     ScrollSet(ScrollSetArgs) = "scroll.set",
+    ActuationDump(ActuationDumpArgs) = "actuation.dump",
+    ActuationGet(ActuationGetArgs) = "actuation.get",
+    ActuationSet(ActuationSetArgs) = "actuation.set",
+    ActuationReset(ActuationResetArgs) = "actuation.reset",
     /// Firmware version and, on keyboards, layout and colour variant (`DeviceDetails`); read once per
     /// connection.
     InfoGet = "info.get",
@@ -449,6 +529,8 @@ impl Command {
             Command::PowerSet(_) => p(&[Power], true, &[Power]),
             Command::ScrollGet => p(&[Scroll], false, &[]),
             Command::ScrollSet(_) => p(&[Scroll], true, &[Scroll]),
+            Command::ActuationDump(_) | Command::ActuationGet(_) => p(&[Actuation], false, &[]),
+            Command::ActuationSet(_) | Command::ActuationReset(_) => p(&[Actuation], true, &[Actuation]),
         }
     }
 
@@ -463,6 +545,8 @@ impl Command {
             Command::PerformanceSet(a) => a.write,
             Command::PowerSet(a) => a.write,
             Command::ScrollSet(a) => a.write,
+            Command::ActuationSet(a) => a.write,
+            Command::ActuationReset(a) => a.write,
             _ => false,
         }
     }
@@ -516,6 +600,59 @@ pub struct KeyInfo {
     pub led: Option<String>,
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ActuationCapabilities {
+    pub min_tenths: u8,
+    pub max_tenths: u8,
+    pub step_tenths: u8,
+    pub default_tenths: u8,
+    pub keys: Vec<KeyInfo>,
+}
+
+/// One key's current actuation reading and journal status (`actuation.get`, rows of `actuation.dump`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KeyActuation {
+    pub profile: u8,
+    pub key: u8,
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub led: Option<String>,
+    pub threshold: ActuationThreshold,
+    pub press_tenths: u8,
+    pub release_tenths: u8,
+    #[serde(default)]
+    pub has_original: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub original_press_tenths: Option<u8>,
+    #[serde(default)]
+    pub ambiguous_original: bool,
+}
+
+/// `actuation.dump` result.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ActuationDump {
+    pub profile: u8,
+    pub active_profile: Option<u8>,
+    pub profiles: Vec<u8>,
+    pub keys: Vec<KeyActuation>,
+}
+
+/// `actuation.set` / `actuation.reset` result.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ActuationWriteResult {
+    pub profile: u8,
+    pub before: Vec<KeyActuation>,
+    pub after: Vec<KeyActuation>,
+    pub applied_keys: Vec<u8>,
+    pub unchanged_keys: Vec<u8>,
+    pub skipped_keys: Vec<u8>,
+    pub unknown_keys: Vec<u8>,
+    pub verified: bool,
+    pub unchanged: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub partial_error: Option<String>,
+}
+
 /// `capabilities`: what a device definition declares (plus, with `probe`, what the device reports).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Capabilities {
@@ -542,6 +679,14 @@ pub struct Capabilities {
     /// Features of a supported device not yet confirmed on it (their writes wait for a check).
     #[serde(default)]
     pub unverified: Vec<Feature>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub actuation: Option<ActuationCapabilities>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dpi_storage: Option<DpiStorage>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dpi_step: Option<u16>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub scroll_modes: Vec<ScrollMode>,
 }
 
 /// Read from the device: `0F/80` regions and `0F/81` firmware effects per region.
@@ -562,11 +707,37 @@ pub struct KeyMapping {
     /// Spec string in JSON (`"key PRINT_SCREEN"`), accepted back by `keymap set` and backup files.
     pub function: Function,
     pub description: String,
+    /// Factory mapping on the normal layer, when the device definition records one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_function: Option<Function>,
+    /// True when uncoil's journal has a recorded original mapping for this key on this profile and layer.
+    #[serde(default)]
+    pub has_original: bool,
+    /// Original mapping recorded by the journal before uncoil's first write attempt to this key.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub original_function: Option<Function>,
 }
 
 impl KeyMapping {
     pub fn new(profile: u8, key: u8, name: String, layer: Layer, function: Function) -> KeyMapping {
-        KeyMapping { profile, key, name, layer, description: function.describe(), function }
+        KeyMapping {
+            profile,
+            key,
+            name,
+            layer,
+            description: function.describe(),
+            function,
+            default_function: None,
+            has_original: false,
+            original_function: None,
+        }
+    }
+
+    pub fn with_meta(mut self, default_function: Option<Function>, original_function: Option<Function>) -> KeyMapping {
+        self.default_function = default_function;
+        self.has_original = original_function.is_some();
+        self.original_function = original_function;
+        self
     }
 }
 
@@ -695,54 +866,81 @@ pub fn resolve_device<'a>(query: &str, devices: &[(&'a str, &str, Kind)]) -> Res
 
 // ---- client (for the CLI and the GUI) -----------------------------------------------------------
 
-/// Blocking client for the daemon's pipe. One connection, any number of requests.
+/// Blocking client for the daemon's control channel. One connection, any number of requests.
 pub struct Client {
+    #[cfg(windows)]
     pipe: std::fs::File,
+    #[cfg(windows)]
     reader: std::io::BufReader<std::fs::File>,
+    #[cfg(unix)]
+    stream: std::os::unix::net::UnixStream,
+    #[cfg(unix)]
+    reader: std::io::BufReader<std::os::unix::net::UnixStream>,
     next_id: u64,
 }
 
 impl Client {
-    /// Connect to `\\.\pipe\uncoil` (retries briefly while all pipe instances are busy).
+    /// Connect to the default control pipe or Unix socket.
     pub fn connect() -> Result<Client> {
-        Client::connect_to(PIPE_NAME)
+        Client::connect_to(&default_pipe_name())
     }
 
-    /// Connect to the pipe at `path`. The connection only lets the server identify the caller (it cannot
-    /// act as the caller), and it is refused unless the process serving the pipe runs as the same user.
+    /// Connect to the pipe or socket at `path`. The connection only lets the server identify the caller (it
+    /// cannot act as the caller), and it is refused unless the process serving it runs as the same user.
     pub fn connect_to(path: &str) -> Result<Client> {
-        let mut last = None;
-        for _ in 0..50 {
-            let mut open = std::fs::OpenOptions::new();
-            open.read(true).write(true);
-            #[cfg(windows)]
-            {
+        #[cfg(windows)]
+        {
+            let mut last = None;
+            for _ in 0..50 {
+                let mut open = std::fs::OpenOptions::new();
+                open.read(true).write(true);
                 use std::os::windows::fs::OpenOptionsExt;
                 // also sets SECURITY_SQOS_PRESENT
                 open.security_qos_flags(windows_sys::Win32::Storage::FileSystem::SECURITY_IDENTIFICATION);
+                match open.open(path) {
+                    Ok(pipe) => {
+                        server_check::same_user(&pipe).map_err(|e| {
+                            anyhow!("something else is serving the uncoil pipe ({path}), not your uncoild: {e:#}")
+                        })?;
+                        let reader = std::io::BufReader::new(pipe.try_clone()?);
+                        return Ok(Client { pipe, reader, next_id: 1 });
+                    }
+                    // ERROR_PIPE_BUSY: every instance is taken; the daemon creates a new one right away
+                    Err(e) if e.raw_os_error() == Some(231) => {
+                        last = Some(e);
+                        std::thread::sleep(std::time::Duration::from_millis(20));
+                    }
+                    Err(e) => {
+                        return Err(anyhow!(
+                            "cannot reach uncoild at {path}: {e}. Is the daemon running (scheduled task \"uncoil\")?"
+                        ))
+                    }
+                }
             }
-            match open.open(path) {
-                Ok(pipe) => {
-                    #[cfg(windows)]
-                    server_check::same_user(&pipe).map_err(|e| {
-                        anyhow!("something else is serving the uncoil pipe ({path}), not your uncoild: {e:#}")
-                    })?;
-                    let reader = std::io::BufReader::new(pipe.try_clone()?);
-                    return Ok(Client { pipe, reader, next_id: 1 });
-                }
-                // ERROR_PIPE_BUSY: every instance is taken; the daemon creates a new one right away
-                Err(e) if e.raw_os_error() == Some(231) => {
-                    last = Some(e);
-                    std::thread::sleep(std::time::Duration::from_millis(20));
-                }
-                Err(e) => {
-                    return Err(anyhow!(
-                        "cannot reach uncoild at {path}: {e}. Is the daemon running (scheduled task \"uncoil\")?"
-                    ))
-                }
-            }
+            Err(anyhow!("uncoild's pipe stayed busy: {}", last.map(|e| e.to_string()).unwrap_or_default()))
         }
-        Err(anyhow!("uncoild's pipe stayed busy: {}", last.map(|e| e.to_string()).unwrap_or_default()))
+        #[cfg(unix)]
+        {
+            use std::os::unix::net::UnixStream;
+            let mut last = None;
+            for _ in 0..50 {
+                match UnixStream::connect(path) {
+                    Ok(stream) => {
+                        server_check::same_user(&stream).map_err(|e| {
+                            anyhow!("something else is serving the uncoil socket ({path}), not your uncoild: {e:#}")
+                        })?;
+                        let reader = std::io::BufReader::new(stream.try_clone()?);
+                        return Ok(Client { stream, reader, next_id: 1 });
+                    }
+                    Err(e) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::Interrupted) => {
+                        last = Some(e);
+                        std::thread::sleep(std::time::Duration::from_millis(20));
+                    }
+                    Err(e) => return Err(anyhow!("cannot reach uncoild at {path}: {e}. Is the daemon running?")),
+                }
+            }
+            Err(anyhow!("uncoild's socket stayed busy: {}", last.map(|e| e.to_string()).unwrap_or_default()))
+        }
     }
 
     /// Send one command and wait for its response.
@@ -750,8 +948,12 @@ impl Client {
         use std::io::Write;
         let id = self.next_id;
         self.next_id += 1;
-        let sent = self.pipe.write_all(Request::new(id, device, command).to_line().as_bytes());
-        if let Err(e) = sent.and_then(|_| self.pipe.flush()) {
+        let line = Request::new(id, device, command).to_line();
+        #[cfg(windows)]
+        let sent = self.pipe.write_all(line.as_bytes()).and_then(|_| self.pipe.flush());
+        #[cfg(unix)]
+        let sent = self.stream.write_all(line.as_bytes()).and_then(|_| self.stream.flush());
+        if let Err(e) = sent {
             // a full daemon answers the connection and closes it before reading anything: show its answer
             return match self.read_response(id) {
                 Ok(r) if !r.ok => Ok(r),
@@ -853,6 +1055,55 @@ mod server_check {
     }
 }
 
+#[cfg(unix)]
+mod server_check {
+    use anyhow::{bail, Result};
+    use std::os::unix::io::AsRawFd;
+    use std::os::unix::net::UnixStream;
+
+    pub fn same_user(stream: &UnixStream) -> Result<()> {
+        let mine = unsafe { libc::geteuid() };
+        #[cfg(any(
+            target_os = "macos",
+            target_os = "ios",
+            target_os = "freebsd",
+            target_os = "openbsd",
+            target_os = "netbsd",
+            target_os = "dragonfly"
+        ))]
+        let theirs = {
+            let mut euid: libc::uid_t = 0;
+            let mut egid: libc::gid_t = 0;
+            if unsafe { libc::getpeereid(stream.as_raw_fd(), &mut euid, &mut egid) } != 0 {
+                bail!("cannot tell which user serves it ({})", std::io::Error::last_os_error());
+            }
+            euid
+        };
+        #[cfg(target_os = "linux")]
+        let theirs = {
+            let mut cred: libc::ucred = unsafe { std::mem::zeroed() };
+            let mut len = std::mem::size_of::<libc::ucred>() as libc::socklen_t;
+            let rc = unsafe {
+                libc::getsockopt(
+                    stream.as_raw_fd(),
+                    libc::SOL_SOCKET,
+                    libc::SO_PEERCRED,
+                    (&mut cred as *mut libc::ucred).cast(),
+                    &mut len,
+                )
+            };
+            if rc != 0 {
+                bail!("cannot tell which user serves it ({})", std::io::Error::last_os_error());
+            }
+            cred.uid
+        };
+        if theirs != mine {
+            bail!("the serving process runs as uid {theirs}, not uid {mine}");
+        }
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -922,6 +1173,16 @@ mod tests {
                 smart_reel: Some(false),
                 write: true,
             }),
+            Command::ActuationDump(ActuationDumpArgs { profile: Some(3) }),
+            Command::ActuationGet(ActuationGetArgs { key: "A".into(), profile: Some(3) }),
+            Command::ActuationSet(ActuationSetArgs {
+                profile: 3,
+                all: false,
+                keys: vec!["A".into()],
+                tenths: 12,
+                write: true,
+            }),
+            Command::ActuationReset(ActuationResetArgs { profile: 3, all: true, keys: vec![], write: true }),
             Command::InfoGet,
         ];
         let mut names = std::collections::HashSet::new();
@@ -988,6 +1249,20 @@ mod tests {
         assert!(scroll.write_confirmed());
         assert_eq!(scroll.policy(&kb).unsupported(&kb).as_deref(), Some("scroll"));
         assert!(Command::from_parts("scroll.set", Some(r#"{"mode": "wobbly"}"#)).is_err());
+        let act_set =
+            Command::from_parts("actuation.set", Some(r#"{"profile": 3, "all": true, "tenths": 12, "write": true}"#))
+                .unwrap();
+        assert_eq!(
+            act_set.policy(&kb),
+            Policy {
+                required_features: vec![&[Feature::Actuation]],
+                missing: None,
+                needs_write: true,
+                gated: vec![Feature::Actuation]
+            }
+        );
+        assert!(act_set.write_confirmed());
+        assert_eq!(act_set.policy(&kb).unsupported(&kb).as_deref(), Some("actuation"));
         assert_eq!(Command::InfoGet.policy(&kb), Policy::default());
         assert_eq!(Command::InfoGet.policy(&mouse).unsupported(&mouse), None);
     }
@@ -1008,7 +1283,7 @@ mod tests {
     /// One example of every command, with `write: true` and every optional setting given, so each one's
     /// most demanding policy shows.
     fn every_command() -> Vec<Command> {
-        let all = r##"{"key": "#1", "function": "button 1", "mode": "ZOOM", "brightness": 50,
+        let all = r##"{"key": "#1", "keys": ["#1"], "profile": 1, "tenths": 12, "function": "button 1", "mode": "ZOOM", "brightness": 50,
             "effect": "spectrum", "storage": "onboard", "dpi": {"x": 800, "y": 800},
             "stages": {"active": 1, "list": [{"x": 800, "y": 800}]}, "poll_hz": 1000, "idle_s": 300,
             "low_battery_pct": 15, "write": true}"##;
@@ -1107,5 +1382,38 @@ mod tests {
         assert_eq!(resolve_device("RAZER-BASILISK-V3-PRO", &devs).unwrap(), "razer-basilisk-v3-pro");
         assert!(resolve_device("razer", &devs).is_err());
         assert!(resolve_device("headset", &devs).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn default_pipe_name_fits_sun_path() {
+        let p = default_pipe_name();
+        assert!(p.len() < 104, "socket path too long ({}): {p}", p.len());
+        assert!(p.ends_with("/uncoil.sock"), "{p}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn unix_socket_path_falls_back_when_too_long() {
+        use std::path::Path;
+        let short = unix_socket_path(Path::new("/tmp/short"), 501);
+        assert_eq!(short, "/tmp/short/uncoil.sock");
+
+        // Exact 95-byte path ("/tmp/" + 'a'*78 + "/uncoil.sock" = 5 + 78 + 12 = 95) stays as-is.
+        let exact_dir = format!("/tmp/{}", "a".repeat(78));
+        let exact = unix_socket_path(Path::new(&exact_dir), 501);
+        assert_eq!(exact.len(), 95);
+        assert_eq!(exact, format!("{exact_dir}/uncoil.sock"));
+
+        // 96-byte path falls back to /tmp/uncoil-<uid>/uncoil.sock.
+        let over_dir = format!("/tmp/{}", "a".repeat(79));
+        let over = unix_socket_path(Path::new(&over_dir), 501);
+        assert_eq!(over, "/tmp/uncoil-501/uncoil.sock");
+        assert!(over.len() < 104);
+
+        let long_dir = format!("/tmp/{}", "x".repeat(120));
+        let fallback = unix_socket_path(Path::new(&long_dir), 1000);
+        assert_eq!(fallback, "/tmp/uncoil-1000/uncoil.sock");
+        assert!(fallback.len() < 104);
     }
 }

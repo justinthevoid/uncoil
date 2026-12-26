@@ -2,6 +2,7 @@
   {
     "description": "Razer key 11 (low power mode; handled by host software)",
     "function": "razer 11",
+    "has_original": false,
     "key": 110,
     "layer": "hypershift",
     "name": "ESC",
@@ -10,6 +11,7 @@
   {
     "description": "F1",
     "function": "key F1",
+    "has_original": false,
     "key": 112,
     "layer": "hypershift",
     "name": "F1",
@@ -18,6 +20,7 @@
   {
     "description": "F2",
     "function": "key F2",
+    "has_original": false,
     "key": 113,
     "layer": "hypershift",
     "name": "F2",
@@ -26,6 +29,7 @@
   {
     "description": "F3",
     "function": "key F3",
+    "has_original": false,
     "key": 114,
     "layer": "hypershift",
     "name": "F3",
@@ -34,6 +38,7 @@
   {
     "description": "F4",
     "function": "key F4",
+    "has_original": false,
     "key": 115,
     "layer": "hypershift",
     "name": "F4",
@@ -42,6 +47,7 @@
   {
     "description": "F5",
     "function": "key F5",
+    "has_original": false,
     "key": 116,
     "layer": "hypershift",
     "name": "F5",
@@ -50,6 +56,7 @@
   {
     "description": "F6",
     "function": "key F6",
+    "has_original": false,
     "key": 117,
     "layer": "hypershift",
     "name": "F6",
@@ -58,6 +65,7 @@
   {
     "description": "F7",
     "function": "key F7",
+    "has_original": false,
     "key": 118,
     "layer": "hypershift",
     "name": "F7",
@@ -66,6 +74,7 @@
   {
     "description": "F8",
     "function": "key F8",
+    "has_original": false,
     "key": 119,
     "layer": "hypershift",
     "name": "F8",
@@ -74,6 +83,7 @@
   {
     "description": "Razer key 4 (macro record; handled by host software)",
     "function": "razer 4",
+    "has_original": false,
     "key": 120,
     "layer": "hypershift",
     "name": "F9",
@@ -82,6 +92,7 @@
   {
     "description": "Razer key 3 (game mode; handled by host software)",
     "function": "razer 3",
+    "has_original": false,
     "key": 121,
     "layer": "hypershift",
     "name": "F10",
@@ -90,6 +101,7 @@
   {
     "description": "Razer key 9 (backlight down; handled by host software)",
     "function": "razer 9",
+    "has_original": false,
     "key": 122,
     "layer": "hypershift",
     "name": "F11",
@@ -98,6 +110,7 @@
   {
     "description": "Razer key 8 (backlight up; handled by host software)",
     "function": "razer 8",
+    "has_original": false,
     "key": 123,
     "layer": "hypershift",
     "name": "F12",
@@ -106,6 +119,7 @@
   {
     "description": "Grave",
     "function": "key GRAVE",
+    "has_original": false,
     "key": 1,
     "layer": "hypershift",
     "name": "TILDE",
@@ -114,6 +128,7 @@
   {
     "description": "1",
     "function": "key 1",
+    "has_original": false,
     "key": 2,
     "layer": "hypershift",
     "name": "1",
@@ -122,6 +137,7 @@
   {
     "description": "2",
     "function": "key 2",
+    "has_original": false,
     "key": 3,
     "layer": "hypershift",
     "name": "2",
@@ -130,6 +146,7 @@
   {
     "description": "3",
     "function": "key 3",
+    "has_original": false,
     "key": 4,
     "layer": "hypershift",
     "name": "3",
@@ -138,6 +155,7 @@
   {
     "description": "4",
     "function": "key 4",
+    "has_original": false,
     "key": 5,
     "layer": "hypershift",
     "name": "4",
@@ -146,6 +164,7 @@
   {
     "description": "5",
     "function": "key 5",
+    "has_original": false,
     "key": 6,
     "layer": "hypershift",
     "name": "5",
@@ -154,6 +173,7 @@
   {
     "description": "6",
     "function": "key 6",
+    "has_original": false,
     "key": 7,
     "layer": "hypershift",
     "name": "6",
@@ -162,6 +182,7 @@
   {
     "description": "7",
     "function": "key 7",
+    "has_original": false,
     "key": 8,
     "layer": "hypershift",
     "name": "7",
@@ -170,6 +191,7 @@
   {
     "description": "8",
     "function": "key 8",
+    "has_original": false,
     "key": 9,
     "layer": "hypershift",
     "name": "8",
@@ -178,6 +200,7 @@
   {
     "description": "9",
     "function": "key 9",
+    "has_original": false,
     "key": 10,
     "layer": "hypershift",
     "name": "9",
@@ -186,6 +209,7 @@
   {
     "description": "0",
     "function": "key 0",
+    "has_original": false,
     "key": 11,
     "layer": "hypershift",
     "name": "0",
@@ -194,6 +218,7 @@
   {
     "description": "Minus",
     "function": "key MINUS",
+    "has_original": false,
     "key": 12,
     "layer": "hypershift",
     "name": "HYPEN",
@@ -202,6 +227,7 @@
   {
     "description": "Equal",
     "function": "key EQUAL",
+    "has_original": false,
     "key": 13,
     "layer": "hypershift",
     "name": "EQUAL",
@@ -210,6 +236,7 @@
   {
     "description": "Backspace",
     "function": "key BACKSPACE",
+    "has_original": false,
     "key": 15,
     "layer": "hypershift",
     "name": "BACKSPACE",
@@ -218,6 +245,7 @@
   {
     "description": "Razer key 76 (system sleep; handled by host software)",
     "function": "razer 76",
+    "has_original": false,
     "key": 76,
     "layer": "hypershift",
     "name": "DELETE",
@@ -226,6 +254,7 @@
   {
     "description": "Tab",
     "function": "key TAB",
+    "has_original": false,
     "key": 16,
     "layer": "hypershift",
     "name": "TAB",
@@ -234,6 +263,7 @@
   {
     "description": "Q",
     "function": "key Q",
+    "has_original": false,
     "key": 17,
     "layer": "hypershift",
     "name": "Q",
@@ -242,6 +272,7 @@
   {
     "description": "W",
     "function": "key W",
+    "has_original": false,
     "key": 18,
     "layer": "hypershift",
     "name": "W",
@@ -250,6 +281,7 @@
   {
     "description": "E",
     "function": "key E",
+    "has_original": false,
     "key": 19,
     "layer": "hypershift",
     "name": "E",
@@ -258,6 +290,7 @@
   {
     "description": "R",
     "function": "key R",
+    "has_original": false,
     "key": 20,
     "layer": "hypershift",
     "name": "R",
@@ -266,6 +299,7 @@
   {
     "description": "T",
     "function": "key T",
+    "has_original": false,
     "key": 21,
     "layer": "hypershift",
     "name": "T",
@@ -274,6 +308,7 @@
   {
     "description": "Y",
     "function": "key Y",
+    "has_original": false,
     "key": 22,
     "layer": "hypershift",
     "name": "Y",
@@ -282,6 +317,7 @@
   {
     "description": "U",
     "function": "key U",
+    "has_original": false,
     "key": 23,
     "layer": "hypershift",
     "name": "U",
@@ -290,6 +326,7 @@
   {
     "description": "I",
     "function": "key I",
+    "has_original": false,
     "key": 24,
     "layer": "hypershift",
     "name": "I",
@@ -298,6 +335,7 @@
   {
     "description": "O",
     "function": "key O",
+    "has_original": false,
     "key": 25,
     "layer": "hypershift",
     "name": "O",
@@ -306,6 +344,7 @@
   {
     "description": "empty key code (does nothing)",
     "function": "key NONE",
+    "has_original": false,
     "key": 26,
     "layer": "hypershift",
     "name": "P",
@@ -314,6 +353,7 @@
   {
     "description": "Left Bracket",
     "function": "key LEFT_BRACKET",
+    "has_original": false,
     "key": 27,
     "layer": "hypershift",
     "name": "OPEN_SQUARE_BRACKET",
@@ -322,6 +362,7 @@
   {
     "description": "Right Bracket",
     "function": "key RIGHT_BRACKET",
+    "has_original": false,
     "key": 28,
     "layer": "hypershift",
     "name": "CLOSE_SQUARE_BRACKET",
@@ -330,6 +371,7 @@
   {
     "description": "Backslash",
     "function": "key BACKSLASH",
+    "has_original": false,
     "key": 29,
     "layer": "hypershift",
     "name": "BACKSLASH",
@@ -338,6 +380,7 @@
   {
     "description": "Page Up",
     "function": "key PAGE_UP",
+    "has_original": false,
     "key": 85,
     "layer": "hypershift",
     "name": "PAGE_UP",
@@ -346,6 +389,7 @@
   {
     "description": "Caps Lock",
     "function": "key CAPS_LOCK",
+    "has_original": false,
     "key": 30,
     "layer": "hypershift",
     "name": "CAPS_LOCK",
@@ -354,6 +398,7 @@
   {
     "description": "A",
     "function": "key A",
+    "has_original": false,
     "key": 31,
     "layer": "hypershift",
     "name": "A",
@@ -362,6 +407,7 @@
   {
     "description": "S",
     "function": "key S",
+    "has_original": false,
     "key": 32,
     "layer": "hypershift",
     "name": "S",
@@ -370,6 +416,7 @@
   {
     "description": "D",
     "function": "key D",
+    "has_original": false,
     "key": 33,
     "layer": "hypershift",
     "name": "D",
@@ -378,6 +425,7 @@
   {
     "description": "F",
     "function": "key F",
+    "has_original": false,
     "key": 34,
     "layer": "hypershift",
     "name": "F",
@@ -386,6 +434,7 @@
   {
     "description": "G",
     "function": "key G",
+    "has_original": false,
     "key": 35,
     "layer": "hypershift",
     "name": "G",
@@ -394,6 +443,7 @@
   {
     "description": "H",
     "function": "key H",
+    "has_original": false,
     "key": 36,
     "layer": "hypershift",
     "name": "H",
@@ -402,6 +452,7 @@
   {
     "description": "J",
     "function": "key J",
+    "has_original": false,
     "key": 37,
     "layer": "hypershift",
     "name": "J",
@@ -410,6 +461,7 @@
   {
     "description": "K",
     "function": "key K",
+    "has_original": false,
     "key": 38,
     "layer": "hypershift",
     "name": "K",
@@ -418,6 +470,7 @@
   {
     "description": "L",
     "function": "key L",
+    "has_original": false,
     "key": 39,
     "layer": "hypershift",
     "name": "L",
@@ -426,6 +479,7 @@
   {
     "description": "Semicolon",
     "function": "key SEMICOLON",
+    "has_original": false,
     "key": 40,
     "layer": "hypershift",
     "name": "SEMICOLON",
@@ -434,6 +488,7 @@
   {
     "description": "Apostrophe",
     "function": "key APOSTROPHE",
+    "has_original": false,
     "key": 41,
     "layer": "hypershift",
     "name": "APOSTROPHE",
@@ -442,6 +497,7 @@
   {
     "description": "Enter",
     "function": "key ENTER",
+    "has_original": false,
     "key": 43,
     "layer": "hypershift",
     "name": "ENTER",
@@ -450,6 +506,7 @@
   {
     "description": "Page Down",
     "function": "key PAGE_DOWN",
+    "has_original": false,
     "key": 86,
     "layer": "hypershift",
     "name": "PAGE_DOWN",
@@ -458,6 +515,7 @@
   {
     "description": "LShift",
     "function": "key +lshift",
+    "has_original": false,
     "key": 44,
     "layer": "hypershift",
     "name": "LEFT_SHIFT",
@@ -466,6 +524,7 @@
   {
     "description": "Z",
     "function": "key Z",
+    "has_original": false,
     "key": 46,
     "layer": "hypershift",
     "name": "Z",
@@ -474,6 +533,7 @@
   {
     "description": "X",
     "function": "key X",
+    "has_original": false,
     "key": 47,
     "layer": "hypershift",
     "name": "X",
@@ -482,6 +542,7 @@
   {
     "description": "C",
     "function": "key C",
+    "has_original": false,
     "key": 48,
     "layer": "hypershift",
     "name": "C",
@@ -490,6 +551,7 @@
   {
     "description": "V",
     "function": "key V",
+    "has_original": false,
     "key": 49,
     "layer": "hypershift",
     "name": "V",
@@ -498,6 +560,7 @@
   {
     "description": "B",
     "function": "key B",
+    "has_original": false,
     "key": 50,
     "layer": "hypershift",
     "name": "B",
@@ -506,6 +569,7 @@
   {
     "description": "N",
     "function": "key N",
+    "has_original": false,
     "key": 51,
     "layer": "hypershift",
     "name": "N",
@@ -514,6 +578,7 @@
   {
     "description": "M",
     "function": "key M",
+    "has_original": false,
     "key": 52,
     "layer": "hypershift",
     "name": "M",
@@ -522,6 +587,7 @@
   {
     "description": "Comma",
     "function": "key COMMA",
+    "has_original": false,
     "key": 53,
     "layer": "hypershift",
     "name": "COMMA",
@@ -530,6 +596,7 @@
   {
     "description": "Period",
     "function": "key PERIOD",
+    "has_original": false,
     "key": 54,
     "layer": "hypershift",
     "name": "PERIOD",
@@ -538,6 +605,7 @@
   {
     "description": "Slash",
     "function": "key SLASH",
+    "has_original": false,
     "key": 55,
     "layer": "hypershift",
     "name": "SLASH",
@@ -546,6 +614,7 @@
   {
     "description": "RShift",
     "function": "key +rshift",
+    "has_original": false,
     "key": 57,
     "layer": "hypershift",
     "name": "RIGHT_SHIFT",
@@ -554,6 +623,7 @@
   {
     "description": "Up",
     "function": "key UP",
+    "has_original": false,
     "key": 83,
     "layer": "hypershift",
     "name": "UP_ARROW",
@@ -562,6 +632,7 @@
   {
     "description": "Insert",
     "function": "key INSERT",
+    "has_original": false,
     "key": 75,
     "layer": "hypershift",
     "name": "INSERT",
@@ -570,6 +641,7 @@
   {
     "description": "LCtrl",
     "function": "key +lctrl",
+    "has_original": false,
     "key": 58,
     "layer": "hypershift",
     "name": "LEFT_CTRL",
@@ -578,6 +650,7 @@
   {
     "description": "LAlt",
     "function": "key +lalt",
+    "has_original": false,
     "key": 60,
     "layer": "hypershift",
     "name": "LEFT_ALT",
@@ -586,6 +659,7 @@
   {
     "description": "Space",
     "function": "key SPACE",
+    "has_original": false,
     "key": 61,
     "layer": "hypershift",
     "name": "SPACEBAR",
@@ -594,6 +668,7 @@
   {
     "description": "RAlt",
     "function": "key +ralt",
+    "has_original": false,
     "key": 62,
     "layer": "hypershift",
     "name": "RIGHT_ALT",
@@ -602,6 +677,7 @@
   {
     "description": "RCtrl",
     "function": "key +rctrl",
+    "has_original": false,
     "key": 64,
     "layer": "hypershift",
     "name": "RIGHT_CTRL",
@@ -610,6 +686,7 @@
   {
     "description": "Left",
     "function": "key LEFT",
+    "has_original": false,
     "key": 79,
     "layer": "hypershift",
     "name": "LEFT_ARROW",
@@ -618,6 +695,7 @@
   {
     "description": "Down",
     "function": "key DOWN",
+    "has_original": false,
     "key": 84,
     "layer": "hypershift",
     "name": "DOWN_ARROW",
@@ -626,6 +704,7 @@
   {
     "description": "Right",
     "function": "key RIGHT",
+    "has_original": false,
     "key": 89,
     "layer": "hypershift",
     "name": "RIGHT_ARROW",

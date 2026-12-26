@@ -7,8 +7,94 @@ may change config and device-file formats; such changes are called out under **C
 
 ## [Unreleased]
 
+### Fixed
+
+- **Desktop app hardware-trust, persistence, and shell continuity fixes.** Device views now pin onboard
+  profiles explicitly (never guessing Profile 1 when the active profile is unknown), freeze confirmation
+  snapshots with key-repeat guards and disconnect cancellation (clearing capabilities while preserving dimmed
+  workspace continuity), keep the earliest pre-uncoil keymap journal backup across interrupted writes, refuse
+  unsafe Fn-layer factory fallbacks on reset, report `!r.verified` read-back mismatches honestly, prevent
+  autosave error loops, conflict races, and dropped edits on window close and tray/Cmd+Q Quit, and validate finite `f32` values in
+  `Config::save` so non-finite numbers cannot corrupt `config.json`.
+- **Huntsman V3 Pro Low-profile TKL 8KHz (`0x02E6`) actuation ceiling.** Live typing tests on firmware
+  `1.01` across `1.0u–6.25u` keys (including stabilized `Right Shift` and `Space`) showed `0.1–2.7 mm`
+  register and release cleanly while `2.8 mm` (`45864`, full rated travel) never registers keypresses even
+  bottomed out. Writes on `0x02E6` now cap at `2.7 mm` (`max_tenths = 27`); read-only checks still accept
+  valid protocol values up to `4.0 mm`, and the Actuation page clamps out-of-range readings into the
+  writable range with a recovery note so affected boards stay dumpable and restorable.
+
 ### Added
 
+- **Desktop app UI/UX overhaul — named scenes, upgraded tray/menu bar, and shared battery cache.** Added
+  `Config.scenes` (`LightingScene`, omitted when empty) with a Swatch Book Scenes strip on Lighting (save,
+  switch with Undo, rename, update, duplicate, pin to tray/menu bar, delete with Undo, and strict JSON
+  import/export with disconnected-device warnings); restructured the tray/menu bar with pinned scenes, Effects
+  and Brightness submenus (plus Restore brightness from 0%), engine status and cached wireless battery rows,
+  graceful flush-save Quit, and a macOS monochrome template icon with dock reopen; added a shared
+  `BatteryCache` (`get_battery_readings`) populating compact battery `%` badges on device tabs and Devices.
+- **Studio selection toolkit, opt-in shortcut capture, and DPI ergonomics.** Added Brush (`Add`/`Remove`) and
+  Marquee rectangle selection, quick key-group presets (`WASD`, `Arrows`, `Function row`, `Number row`,
+  `Letters`, `Modifiers`, `Underglow`, `Logo`), `Invert`, `Clear`, and a keyboard-accessible light checklist
+  across Studio and Lighting Pick lights; Studio duplicate layer, ephemeral Solo preview, inline rename,
+  drag-to-reorder, and per-layer effect/mask stashes; opt-in local-only shortcut capture and verified device
+  actions (`dpi 6`, `dpi 5` clutch, `profile 4` on mice, `shortcut 1` on scroll mice) on Keys/Buttons; and a
+  logarithmic DPI slider, quick presets, stage reordering, and live `nostore` Try stage on Performance.
+- **Staged per-device multi-write review, Engine diagnostics, OpenRGB & effect controls.** Added the
+  single-device `WriteReviewDrawer` staging multi-key remaps (evaluating the effective `left_click_guard` and
+  ordering `button 1` assignments before removals), unified stored Performance changes, and Dial & Screen
+  writes into one frozen confirmation with stamped per-item read-back outcomes; inline diffs, Discard, and
+  Restore previous drafts; Swatch Book inline diagrams for Actuation switch travel (stored thresholds only),
+  Performance scroll-wheel mode, and Dial & Screen corner hardware callouts; reorganized Settings (**General**,
+  **Lighting & OpenRGB**, **Engine**, **About**) with a `System` / `Light` / `Dark` appearance override (CSS
+  and native window theme), `EngineView` diagnostics (status, version match, per-device health, redacted log
+  viewer, open config folder, safe unelevated LaunchAgent/scheduled-task start/restart), validated
+  `openrgb.devices[]` and `openrgb.live.port` editors, Advanced `config.fps` (`5–60`), multi-colour (1–8)
+  Breathing and Starlight palettes, and draggable `wheel.center` origin controls.
+- **Optional onboard save for Built-in effects.** Built-in effects keep session-only runs as the default and
+  now offer an optional confirmed onboard save (`storage: "onboard", write: true` behind `WriteButton`) with
+  explicit no-read-back disclosure, plus a `Built-in effect running` rejoin bar on Lighting for
+  lighting-capable devices.
+- **Keystroke actuation point configuration (Analog Optical Gen-2 keyboards).** Added `actuation` support
+  (`02/99` get, `02/19` set, 5-byte-strided up to 15 keys per report, verified on Razer Huntsman V3 Pro
+  Low-profile TKL 8KHz `0x02E6` firmware `1.01` across 6 profiles):
+  - Pure protocol builders/parsers in `uncoil-core::features::actuation` with named `ActuationThreshold`
+    (`release_raw`, `press_raw`) and zero-safe `next_release`.
+  - Required `Transport::query_once` single-send path (`BeforeSend`/`AfterSend`) and strict `WIRE_LEN`
+    (91-byte) read validation in `uncoil-hid`.
+  - Fail-closed per-batch `fsync`ed journal backups with `batch_id` pairing, orphan reconciliation that
+    blocks automatic restore only for ambiguous keys, exact `(release_raw, press_raw)` inter-batch read-back
+    verification, duplicate-unit write blocking, and `MAX_PROFILES = 6`.
+  - `uncoil actuation dump|get|set|reset` CLI commands with dry-run previews and mandatory `--profile N`
+    with `--write`.
+  - Dedicated **Actuation** page in the desktop app (`All keys` / `Per key` multi-select, profile picker,
+    mode-based `"Differs from most keys"` swatch list, pinned confirmation, honest restore, automatic refresh
+    after incomplete writes).
+- **Audio meter options and device-scoped Studio bounds.** The audio meter now supports `origin` (`left` or
+  `center`), `palette` (`meter`, `single` with `color`, or `rainbow`), and `background` (`transparent`,
+  `off`, or `color` with `background_color`), with matching controls in Effect settings. Studio layers masked
+  to devices or keys now measure against the targeted devices' bounds instead of the whole desk.
+- **macOS port.** `uncoild`, `uncoil` and the desktop app now build and run on macOS (macOS 11+; Audio meter
+  needs macOS 14.2+), using `hidapi`'s `macos-shared-device` feature:
+  - Config, status, log, journal and socket live in `~/Library/Application Support/uncoil`.
+  - Unix domain socket IPC replaces named pipes, with parent-directory symlink/owner/`0o700` checks, an
+    `O_NOFOLLOW` `flock` lock file, `is_socket()` verification before unlinking stale sockets, `0o600`
+    socket permissions, `getpeereid` / `SO_PEERCRED` peer UID verification, and a `/tmp/uncoil-<uid>/`
+    fallback when paths exceed 95 bytes (`sockaddr_un.sun_path`).
+  - macOS backends for Core Audio Process Taps (`audio_macos.m`, scalar peak only, 5 s reopen throttle,
+    arch-aware `clang` compilation via `build.rs`), IOKit/CoreGraphics multi-display sleep watching (using
+    `AtomicU32` for the root port), non-seizing `IOHIDManager` key listening (checks Input Monitoring
+    without prompting), full-path process detection via `proc_pidpath` in `conflicts.rs`, self-footprint
+    reporting via `proc_pid_rusage`/`getrusage`, and Unix symlink/hard-link/root-dir checks in `winsec.rs`.
+  - LaunchAgent and signing helpers: `scripts/install-launchagent.sh` (wraps `uncoild` in `uncoild.app`),
+    `scripts/uninstall-launchagent.sh`, and `scripts/setup-macos-signing.sh`.
+  - macOS desktop polish: `⌘` shortcuts and `Cmd-click` hints, menu bar left-click opens only the menu
+    (without also opening the window), menu bar copy in App Settings (including battery notifications),
+    hiding the Windows-only dimmed-brightness slider and idle `PC` rail entry on macOS, LaunchAgent setup
+    guidance when the engine isn't answering, privacy-permission notes for reactive/ripple/audio meter,
+    clarified Windows-measured Synapse label in About, and `apps/uncoil/src-tauri/tauri.macos.conf.json`
+    plus `bun run tauri:build:macos`.
+  - Added a `macos` CI job in `.github/workflows/ci.yml`, macOS targets in `scripts/notices/about.toml`,
+    and macOS documentation in `README.md`, `SECURITY.md`, `CONTRIBUTING.md` and `docs/ARCHITECTURE.md`.
 - **Leave a PC device to its own software.** On the app's PC page, choose a device and pick "Leave it to its
   own software" (it lands in `openrgb.live.exclude`; "Light it again" undoes it). Besides no longer sending it
   frames, uncoil's OpenRGB now turns off any detector whose name the exclusion matches and restarts, so
@@ -22,6 +108,14 @@ may change config and device-file formats; such changes are called out under **C
   again. Changes wait for two looks in a row to agree, so a program starting up costs one OpenRGB restart.
   The PC page lists the devices under "Run by other software". This replaces the single "skip RAM while
   iCUE runs" rule, which also stays covered: iCUE claims all RAM.
+- **Three new experimental devices:** Razer Naga V3 Pro (`0x00E7` wired and `0x00E8` dongle), Razer Huntsman
+  V3 Pro Low-profile Tenkeyless 8KHz (`0x02E6`, with keyboard case art), and Razer Leviathan V2 X (`0x054A`).
+  Live lighting and read-only checks passed on hardware (2026-12-25); they remain in `devices/experimental/`
+  with onboard writes gated.
+- **Protocol extensions:** per-endpoint HID feature `report_id` (used by Leviathan V2 X on `0x07`), support
+  for `0F/80` whole-device lighting regions with `led = 0` and non-zero dimensions, and HyperScroll Gen-2
+  scroll mode support (`[scroll] v2_mode = true`, `02/30` / `02/B0`, `precision_tactile` / `precision-tactile`
+  in the daemon, CLI, and Performance view).
 - **Who lights it, per PC device.** The PC page's new "Who lights it" choice pins a device: Automatic (the
   table above decides), uncoil always (even while a program that claims it runs), or a program while it runs,
   for when a program lights more than its own make, such as iCUE driving an ASUS motherboard through its
@@ -37,11 +131,32 @@ may change config and device-file formats; such changes are called out under **C
   `2`), the daemon drives only uncoil's own server, and a second OpenRGB beside it shows as a conflict.
 - **Turning live OpenRGB off closes OpenRGB** within a couple of seconds, instead of leaving it holding the
   devices until sign-out.
+- **Onboard effects wording** now shows "mat" only for `mousemat` devices and "device" for `other` and
+  `headset` devices.
 - **iCUE starting after uncoil** now makes live mode let go of the RAM within a few seconds; it was checked
   only when the daemon connected to OpenRGB, so RAM could be written by both.
 
 ### Changed
 
+- **Swatch Book visual, accessibility, and macOS refinements.** Decoupled the neutral `--color-changed`
+  marker from the four category gels, tightened contrast tokens to WCAG AA, sized default 1080p windows to
+  `1280×800` with a `More (N)` tab overflow popover, added explicit persistence scope pills (`Applies now ·
+  Saved on this computer`, `Temporary · Ends when disconnected`, `Saved on the device · Works without
+  uncoil`), deterministic reduced-motion swatches and Play/Pause preview controls, `Cmd`/`Ctrl+scroll` desk
+  zoom (stopping plain wheel scroll-jacking), spatial keyboard/gel/effect-card arrow navigation, collapsed
+  `Technical details` with sanitized copyable diagnostics on Device info, and accurate executable size text
+  (`~1.4 MB executable`) on About.
+- **PC-side lighting undo/redo & non-destructive selection.** Added 50-step lighting undo/redo
+  (`Ctrl/Cmd+Z`, `Ctrl/Cmd+Shift+Z`), non-destructive per-device lighting selection (`Mixed effects` panel),
+  `WeakMap` Studio layer identity, and `Config::runtime_eq` so scene metadata edits never interrupt active
+  firmware overrides.
+- **`Kind::Other` default placement.** Soundbars and other `Kind::Other` devices without a saved placement
+  now default centred above the keyboard, falling back to `(8.125, -3.0)` when no keyboard is on the desk.
+- **The desk shows only detected devices.** Disconnected hardware no longer appears as ghosts on the desk
+  preview, top tabs or Devices page, while saved desk positions in `config.json` are preserved and reapplied
+  when a device reconnects. Hot-plugging, unplugging or stopping `uncoild` now updates device tabs, the
+  Devices list and lighting targets live, returning cleanly to the Desk tab or Whole desk when the selected
+  device disconnects and showing an empty state when nothing is detected.
 - **Website:** a new landing page, "Uncoiling". The desk's 113 real LEDs start wound into the uncoil spiral,
   unwind onto their measured positions as you scroll, and the app's own traced device drawings draw themselves
   in before the wave switches on; the same points then carry the measured numbers, one field across the desk,

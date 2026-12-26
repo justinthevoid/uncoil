@@ -1,0 +1,49 @@
+# Razer Leviathan V2 X (experimental)
+#
+# Built from OpenRGB RazerDevices.cpp (leviathan_v2x_device, 1x14 Speaker Underglow, report_id = 0x07) and
+# OpenRazer PR #2903 (HID feature report ID 7 / wValue 0x0307). Live per-LED lighting and 2/2 read-only
+# checks passed on 0x054A with report_id = 0x07 on 2026-12-25; onboard writes remain gated while experimental.
+
+id = "razer-leviathan-v2-x"
+name = "Razer Leviathan V2 X"
+kind = "other"
+vendor_id = 0x1532
+support = "experimental"
+features = ["lighting", "hw_effects"]
+
+[sources]
+openrazer = "PR #2903: RazerLeviathanV2X (0x054A), 1x14 matrix, HID feature report ID 0x07"
+openrgb = "RazerDevices.cpp:6585 leviathan_v2x_device; RazerControllerDetect.cpp:475; RazerController.cpp:53 (report_id 0x07)"
+
+[[usb]]
+product_id = 0x054A
+connection = "wired"
+interface = 0
+usage_page = 0x0C
+usage = 0x01
+report_id = 0x07
+transaction_id = 0x1F
+
+[quirks]
+ack_every_report = false
+custom_mode_once = true
+
+[matrix]
+rows = 1
+cols = 14
+names = [
+  ["Zone 1", "Zone 2", "Zone 3", "Zone 4", "Zone 5", "Zone 6", "Zone 7", "Zone 8", "Zone 9", "Zone 10", "Zone 11", "Zone 12", "Zone 13", "Zone 14"],
+]
+
+[layout]
+type = "points"
+width = 21.0
+depth = 3.5
+points = [
+  [-9.75, 0.0], [-8.25, 0.0], [-6.75, 0.0], [-5.25, 0.0], [-3.75, 0.0], [-2.25, 0.0], [-0.75, 0.0],
+  [0.75, 0.0], [2.25, 0.0], [3.75, 0.0], [5.25, 0.0], [6.75, 0.0], [8.25, 0.0], [9.75, 0.0],
+]
+
+[hw_effects]
+led = 0x00
+effects = ["off", "static", "breathing", "spectrum", "wave"]

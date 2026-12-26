@@ -13,9 +13,11 @@ use uncoil_core::config::Status;
 use uncoil_core::device::DeviceDef;
 use uncoil_core::features::dial::DialMode;
 use uncoil_core::features::hw_effect::HwEffect;
+use uncoil_core::features::scroll::ScrollMode;
 use uncoil_core::features::Feature;
 use uncoil_core::ipc::{
-    self, Capabilities, CodedError, Command, DeviceInfo, FeatureCheck, KeyInfo, Raw, Request, Response,
+    self, ActuationCapabilities, Capabilities, CodedError, Command, DeviceInfo, FeatureCheck, KeyInfo, Raw, Request,
+    Response,
 };
 use uncoil_core::proto::Transport;
 
@@ -145,6 +147,15 @@ impl Registry {
         let mut v: Vec<String> = self.devices.lock().unwrap().keys().cloned().collect();
         v.sort();
         v
+    }
+
+    /// True when more than one connected handle shares the same `connection` string for `id`.
+    /// Prevents actuation writes/restores from journaling or restoring against an ambiguous physical unit.
+    pub fn has_duplicate_unit(&self, id: &str) -> bool {
+        let d = self.devices.lock().unwrap();
+        let Some(list) = d.get(id) else { return false };
+        let mut seen = std::collections::HashSet::new();
+        list.iter().any(|h| !seen.insert(h.connection.as_str()))
     }
 
     fn checks_of(&self, id: &str) -> Option<Vec<FeatureCheck>> {
@@ -295,6 +306,14 @@ impl Control {
                         Err(_) => return Err(e.to_string().into()),
                     },
                 };
+                if matches!(cmd, Command::ActuationSet(_) | Command::ActuationReset(_))
+                    && self.registry.has_duplicate_unit(&id)
+                {
+                    return Err(format!(
+                        "two identical units of {id} are connected on the same connection type; disconnect one before changing actuation points"
+                    )
+                    .into());
+                }
                 self.registry.send(&id, JobKind::Command(cmd))
             }
         }
@@ -342,6 +361,27 @@ fn capabilities(
         support: d.support,
         checks,
         unverified: d.unverified.clone(),
+        actuation: d.actuation.as_ref().map(|a| ActuationCapabilities {
+            min_tenths: uncoil_core::features::actuation::MIN_TENTHS,
+            max_tenths: a.max_tenths,
+            step_tenths: 1,
+            default_tenths: a.default_tenths,
+            keys: d.actuation_keys().into_iter().map(|k| KeyInfo { id: k.id, name: k.name, led: k.led }).collect(),
+        }),
+        dpi_storage: d.dpi.as_ref().map(|x| x.storage),
+        dpi_step: d.dpi.as_ref().map(|x| x.step.unwrap_or(50)),
+        scroll_modes: d
+            .scroll
+            .as_ref()
+            .filter(|s| s.mode)
+            .map(|s| {
+                if s.v2_mode {
+                    vec![ScrollMode::Tactile, ScrollMode::FreeSpin, ScrollMode::PrecisionTactile]
+                } else {
+                    vec![ScrollMode::Tactile, ScrollMode::FreeSpin]
+                }
+            })
+            .unwrap_or_default(),
     }
 }
 
@@ -402,12 +442,12 @@ mod tests {
         assert_eq!(r["openrgb"]["state"], "off");
         assert!(c.defs.iter().all(|d| d.endpoint_for(0x0FFE).is_none()), "the fake unknown device must be unknown");
         let devs: Vec<DeviceInfo> = c.handle(req("devices", None, Value::Null)).into_result().unwrap();
-        assert_eq!(devs.len(), 3);
+        assert_eq!(devs.len(), 4);
         let da = devs.iter().find(|d| d.id == "razer-deathadder-v3-pro").unwrap();
         assert_eq!(da.support, uncoil_core::device::Support::Experimental);
         assert!(!da.features.contains(&Feature::Lighting));
         let caps: Capabilities =
-            c.handle(req("capabilities", Some("keyboard"), json!({"probe": true}))).into_result().unwrap();
+            c.handle(req("capabilities", Some("blackwidow"), json!({"probe": true}))).into_result().unwrap();
         assert!(caps.connected && caps.features.contains(&Feature::Dial));
         assert_eq!(caps.dial_modes.len(), 9);
         assert_eq!(caps.probed.unwrap().regions[0].cols, 18);
@@ -418,6 +458,9 @@ mod tests {
         // the Basilisk's unverified features and the experimental mouse start untested
         let b: Capabilities = c.handle(req("capabilities", Some("basilisk"), Value::Null)).into_result().unwrap();
         assert_eq!(b.unverified, vec![Feature::Power, Feature::Scroll]);
+        assert_eq!(b.dpi_storage, Some(uncoil_core::features::performance::DpiStorage::Nostore));
+        assert_eq!(b.dpi_step, Some(50));
+        assert_eq!(b.scroll_modes, vec![ScrollMode::Tactile, ScrollMode::FreeSpin]);
         let state = |caps: &Capabilities, f: Feature| caps.checks.iter().find(|c| c.feature == f).unwrap().state;
         assert_eq!(state(&b, Feature::Scroll), ipc::CheckState::Untested);
         assert_eq!(state(&b, Feature::Dpi), ipc::CheckState::NotNeeded);
@@ -461,7 +504,7 @@ mod tests {
         let w: WriteResult<KeyMapping> = c
             .handle(req(
                 "keymap.set",
-                Some("keyboard"),
+                Some("blackwidow"),
                 json!({"key": "P", "layer": "fn", "function": "key PRINT_SCREEN", "write": true}),
             ))
             .into_result()
@@ -499,20 +542,26 @@ mod tests {
     fn gui_mock_from_fake_answers() {
         let c = control();
         let kb = "razer-blackwidow-v4-pro-75";
+        let hm = crate::fake::HUNTSMAN_ID;
         let mouse = "razer-basilisk-v3-pro";
         let da = crate::fake::DEATHADDER_ID;
-        let files: [(&str, Option<&str>, &str, Value); 23] = [
+        let files: [(&str, Option<&str>, &str, Value); 29] = [
             ("devices", None, "devices", Value::Null),
             ("caps-keyboard", Some(kb), "capabilities", Value::Null),
+            ("caps-huntsman", Some(hm), "capabilities", Value::Null),
             ("caps-mouse", Some(mouse), "capabilities", Value::Null),
             ("caps-deathadder", Some(da), "capabilities", Value::Null),
             ("keymap-keyboard-normal", Some(kb), "keymap.dump", json!({"layer": "normal"})),
             ("keymap-keyboard-hypershift", Some(kb), "keymap.dump", json!({"layer": "hypershift"})),
+            ("keymap-huntsman-normal", Some(hm), "keymap.dump", json!({"layer": "normal"})),
+            ("keymap-huntsman-hypershift", Some(hm), "keymap.dump", json!({"layer": "hypershift"})),
             ("keymap-mouse-normal", Some(mouse), "keymap.dump", json!({"layer": "normal"})),
             ("keymap-mouse-hypershift", Some(mouse), "keymap.dump", json!({"layer": "hypershift"})),
             ("keymap-deathadder-normal", Some(da), "keymap.dump", json!({"layer": "normal"})),
             ("keymap-deathadder-hypershift", Some(da), "keymap.dump", json!({"layer": "hypershift"})),
+            ("actuation-huntsman", Some(hm), "actuation.dump", json!({})),
             ("profiles-keyboard", Some(kb), "profile.list", Value::Null),
+            ("profiles-huntsman", Some(hm), "profile.list", Value::Null),
             ("profiles-mouse", Some(mouse), "profile.list", Value::Null),
             ("profiles-deathadder", Some(da), "profile.list", Value::Null),
             ("dial", Some(kb), "dial.get", json!({})),
@@ -523,6 +572,7 @@ mod tests {
             ("power-deathadder", Some(da), "power.get", Value::Null),
             ("scroll-mouse", Some(mouse), "scroll.get", Value::Null),
             ("info-keyboard", Some(kb), "info.get", Value::Null),
+            ("info-huntsman", Some(hm), "info.get", Value::Null),
             ("info-mouse", Some(mouse), "info.get", Value::Null),
             ("info-deathadder", Some(da), "info.get", Value::Null),
         ];
@@ -598,22 +648,61 @@ mod tests {
         assert!(!registry.is_connected(&def.id));
     }
 
-    #[cfg(windows)]
+    #[cfg(any(windows, unix))]
     #[test]
     fn full_stack_over_a_real_pipe() {
         use uncoil_core::features::keymap::Layer;
         use uncoil_core::ipc::{Client, KeyArgs};
+        #[cfg(windows)]
         let name = format!(r"\\.\pipe\uncoil-test-{}-fullstack", std::process::id());
+        #[cfg(unix)]
+        let name = std::env::temp_dir()
+            .join(format!("uncoil-t-{}", std::process::id()))
+            .join("fullstack.sock")
+            .to_string_lossy()
+            .into_owned();
         let c = Arc::new(control());
         crate::pipe::serve(&name, Arc::new(move |r| c.handle(r))).unwrap();
         let mut client = Client::connect_to(&name).unwrap();
         let r = client
             .call(
-                Some("keyboard"),
+                Some("blackwidow"),
                 &Command::KeymapGet(KeyArgs { key: "Delete".into(), layer: Layer::Hypershift, profile: 1 }),
             )
             .unwrap();
         let m: KeyMapping = r.into_result().unwrap();
         assert_eq!(m.function.to_string(), "razer 76");
+    }
+
+    #[test]
+    fn duplicate_units_block_actuation_set_and_reset() {
+        let def =
+            Arc::new(uncoil_core::device::builtin().into_iter().find(|d| d.id == crate::fake::HUNTSMAN_ID).unwrap());
+        let registry = Arc::new(Registry::default());
+        let defs = vec![def.clone()];
+        let reg = |r: &Arc<Registry>, conn: &str| {
+            r.register(
+                def.clone(),
+                def.usb[0].product_id,
+                conn.into(),
+                Arc::new(Mutex::new(None)),
+                Arc::new(Mutex::new(vec![])),
+            )
+        };
+        let (_rx1, _r1) = reg(&registry, "wired");
+        let (_rx2, _r2) = reg(&registry, "wired");
+        let c = Control { registry, defs, status: Arc::new(Mutex::new(Status::default())) };
+        let e1 = c.handle(req(
+            "actuation.set",
+            Some(crate::fake::HUNTSMAN_ID),
+            json!({"profile": 3, "all": true, "tenths": 12, "write": true}),
+        ));
+        assert!(!e1.ok && e1.error.unwrap().contains("two identical units"));
+        let e2 = c.handle(req(
+            "actuation.reset",
+            Some(crate::fake::HUNTSMAN_ID),
+            json!({"profile": 3, "all": true, "write": true}),
+        ));
+        assert!(!e2.ok && e2.error.unwrap().contains("two identical units"));
     }
 }

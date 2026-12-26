@@ -524,7 +524,7 @@ fn both_layers() -> Vec<Layer> {
     vec![Layer::Normal, Layer::Hypershift]
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct KeyDef {
     /// Razer key / button id.
     pub id: u8,

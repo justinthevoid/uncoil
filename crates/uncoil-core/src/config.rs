@@ -7,6 +7,18 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::PathBuf;
 
+/// A saved lighting preset (effect, brightness and saturation), stored in `config.json`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LightingScene {
+    pub id: String,
+    pub name: String,
+    pub effect: Effect,
+    pub brightness: f32,
+    pub saturation: f32,
+    #[serde(default)]
+    pub pinned_to_tray: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
@@ -24,6 +36,9 @@ pub struct Config {
     pub openrgb_hardware_rainbow: bool,
     /// What uncoil does with OpenRGB (motherboard, GPU, RAM). Off by default, with no built-in device list.
     pub openrgb: OpenRgb,
+    /// Named lighting presets the GUI and tray can save and switch between.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub scenes: Vec<LightingScene>,
 }
 
 /// How uncoil uses OpenRGB for the PC's other lighting.
@@ -161,11 +176,66 @@ impl Default for Config {
             desk: HashMap::new(),
             openrgb_hardware_rainbow: false,
             openrgb: OpenRgb::default(),
+            scenes: Vec::new(),
         }
     }
 }
 
+fn effect_is_finite(effect: &Effect) -> bool {
+    match effect {
+        Effect::Wave { angle_deg, period_s, wavelength, .. } => {
+            angle_deg.is_finite() && period_s.is_finite() && wavelength.is_finite()
+        }
+        Effect::Spectrum { period_s } => period_s.is_finite(),
+        Effect::Static { .. } | Effect::Off => true,
+        Effect::Breathing { period_s, .. } => period_s.is_finite(),
+        Effect::Starlight { density, twinkle_s, .. } => density.is_finite() && twinkle_s.is_finite(),
+        Effect::Fire { speed, height } => speed.is_finite() && height.is_finite(),
+        Effect::Wheel { period_s, center, .. } => {
+            period_s.is_finite() && center.is_none_or(|[x, y]| x.is_finite() && y.is_finite())
+        }
+        Effect::Reactive { fade_s, .. } => fade_s.is_finite(),
+        Effect::Ripple { speed, width, fade_s, .. } => speed.is_finite() && width.is_finite() && fade_s.is_finite(),
+        Effect::AudioMeter { sensitivity, .. } => sensitivity.is_finite(),
+        Effect::Studio { layers } => layers.iter().all(|l| l.opacity.is_finite() && effect_is_finite(&l.effect)),
+    }
+}
+
 impl Config {
+    /// Reject NaN/Infinity `f32` values so `config.json` is never written with `null` where a float is expected.
+    pub fn validate_finite(&self) -> Result<(), String> {
+        if !self.brightness.is_finite() || !self.saturation.is_finite() {
+            return Err("brightness and saturation must be finite numbers".into());
+        }
+        if !self.display.dim_level.is_finite() || !self.display.fade_s.is_finite() {
+            return Err("display settings must be finite numbers".into());
+        }
+        if self.desk.values().any(|p| !p.x.is_finite() || !p.y.is_finite()) {
+            return Err("desk positions must be finite numbers".into());
+        }
+        if !effect_is_finite(&self.effect) {
+            return Err("effect parameters must be finite numbers".into());
+        }
+        for s in &self.scenes {
+            if !s.brightness.is_finite() || !s.saturation.is_finite() || !effect_is_finite(&s.effect) {
+                return Err(format!("scene {:?} contains a non-finite number", s.name));
+            }
+        }
+        Ok(())
+    }
+
+    /// True when every runtime setting matches (ignoring saved `scenes` metadata).
+    pub fn runtime_eq(&self, other: &Config) -> bool {
+        self.effect == other.effect
+            && self.brightness == other.brightness
+            && self.saturation == other.saturation
+            && self.fps == other.fps
+            && self.display == other.display
+            && self.desk == other.desk
+            && self.openrgb_hardware_rainbow == other.openrgb_hardware_rainbow
+            && self.openrgb == other.openrgb
+    }
+
     /// What uncoil does with OpenRGB: `openrgb.mode`, else the older `openrgb_hardware_rainbow` switch.
     pub fn openrgb_mode(&self) -> OpenRgbMode {
         match self.openrgb.mode {
@@ -181,8 +251,51 @@ impl Config {
     }
 
     pub fn dir() -> PathBuf {
-        let base = std::env::var_os("APPDATA").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."));
-        base.join("uncoil")
+        #[cfg(windows)]
+        {
+            let base = std::env::var_os("APPDATA").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."));
+            base.join("uncoil")
+        }
+        #[cfg(target_os = "macos")]
+        {
+            let base = std::env::var_os("HOME")
+                .map(PathBuf::from)
+                .map(|h| h.join("Library").join("Application Support"))
+                .unwrap_or_else(|| PathBuf::from("."));
+            base.join("uncoil")
+        }
+        #[cfg(all(unix, not(target_os = "macos")))]
+        {
+            let base = std::env::var_os("XDG_CONFIG_HOME")
+                .map(PathBuf::from)
+                .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))
+                .unwrap_or_else(|| PathBuf::from("."));
+            base.join("uncoil")
+        }
+    }
+
+    pub fn state_dir() -> PathBuf {
+        #[cfg(windows)]
+        {
+            let base = std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."));
+            base.join("uncoil")
+        }
+        #[cfg(target_os = "macos")]
+        {
+            let base = std::env::var_os("HOME")
+                .map(PathBuf::from)
+                .map(|h| h.join("Library").join("Application Support"))
+                .unwrap_or_else(|| PathBuf::from("."));
+            base.join("uncoil")
+        }
+        #[cfg(all(unix, not(target_os = "macos")))]
+        {
+            let base = std::env::var_os("XDG_STATE_HOME")
+                .map(PathBuf::from)
+                .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local").join("state")))
+                .unwrap_or_else(|| PathBuf::from("."));
+            base.join("uncoil")
+        }
     }
 
     pub fn path() -> PathBuf {
@@ -228,6 +341,7 @@ impl Config {
     }
 
     pub fn save(&self) -> std::io::Result<()> {
+        self.validate_finite().map_err(|msg| std::io::Error::new(std::io::ErrorKind::InvalidInput, msg))?;
         std::fs::create_dir_all(Self::dir())?;
         let tmp = Self::path().with_extension("json.tmp");
         std::fs::write(&tmp, serde_json::to_string_pretty(self).expect("config serialises"))?;
@@ -284,8 +398,7 @@ pub struct DeviceStatus {
 
 impl Status {
     pub fn path() -> PathBuf {
-        let base = std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."));
-        base.join("uncoil").join("status.json")
+        Config::state_dir().join("status.json")
     }
 }
 
@@ -389,5 +502,82 @@ mod tests {
         ] {
             assert!(d(n, m).problem().is_some(), "{n:?} / {m:?}");
         }
+    }
+
+    #[test]
+    fn default_config_omits_scenes() {
+        let c = Config::default();
+        assert!(c.scenes.is_empty());
+        let json = serde_json::to_value(&c).unwrap();
+        assert!(json.get("scenes").is_none());
+    }
+
+    #[test]
+    fn scenes_round_trip_and_default_pinned_to_tray() {
+        let src = r#"{
+            "scenes": [
+                {
+                    "id": "amber-desk-a1b2c3d4",
+                    "name": "Amber desk",
+                    "effect": { "kind": "static", "color": [224, 163, 62] },
+                    "brightness": 0.75,
+                    "saturation": 1.0,
+                    "pinned_to_tray": true
+                },
+                {
+                    "id": "night-studio-e5f60718",
+                    "name": "Night studio",
+                    "effect": {
+                        "kind": "studio",
+                        "layers": [
+                            {
+                                "name": "Base",
+                                "enabled": true,
+                                "opacity": 1.0,
+                                "effect": { "kind": "off" },
+                                "mask": { "kind": "all" }
+                            }
+                        ]
+                    },
+                    "brightness": 0.4,
+                    "saturation": 0.8
+                }
+            ]
+        }"#;
+        let parsed: Config = serde_json::from_str(src).unwrap();
+        assert_eq!(parsed.scenes.len(), 2);
+        assert!(parsed.scenes[0].pinned_to_tray);
+        assert!(!parsed.scenes[1].pinned_to_tray);
+        let serialized = serde_json::to_string(&parsed).unwrap();
+        let reparsed: Config = serde_json::from_str(&serialized).unwrap();
+        assert_eq!(reparsed, parsed);
+    }
+
+    #[test]
+    fn save_rejects_nonfinite_floats_and_runtime_eq_ignores_scenes() {
+        let mut bad = Config::default();
+        bad.scenes.push(LightingScene {
+            id: "bad-1".into(),
+            name: "Bad".into(),
+            effect: Effect::Spectrum { period_s: f32::INFINITY },
+            brightness: 1.0,
+            saturation: 1.0,
+            pinned_to_tray: false,
+        });
+        assert!(bad.validate_finite().is_err());
+
+        let mut with_scene = Config::default();
+        with_scene.scenes.push(LightingScene {
+            id: "ok-1".into(),
+            name: "Ok".into(),
+            effect: Effect::Off,
+            brightness: 0.5,
+            saturation: 1.0,
+            pinned_to_tray: true,
+        });
+        assert!(Config::default().runtime_eq(&with_scene));
+        let mut diff_fps = with_scene.clone();
+        diff_fps.fps = 60;
+        assert!(!Config::default().runtime_eq(&diff_fps));
     }
 }

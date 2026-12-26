@@ -174,10 +174,39 @@ fn status_byte(s: Status) -> u8 {
     }
 }
 
+/// Error from [`Transport::query_once`], distinguishing confirmed pre-send failures from ambiguous ones.
+#[derive(Debug)]
+pub enum QueryOnceError {
+    /// Failed before any report left the host (e.g. Razer device lock busy). Zero bytes were sent.
+    BeforeSend(anyhow::Error),
+    /// Failed during or after `send_feature_report`; the device may have received the report.
+    AfterSend(anyhow::Error),
+}
+
+impl QueryOnceError {
+    pub fn into_anyhow(self) -> anyhow::Error {
+        match self {
+            QueryOnceError::BeforeSend(e) | QueryOnceError::AfterSend(e) => e,
+        }
+    }
+}
+
+impl std::fmt::Display for QueryOnceError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            QueryOnceError::BeforeSend(e) | QueryOnceError::AfterSend(e) => std::fmt::Display::fmt(e, f),
+        }
+    }
+}
+
+impl std::error::Error for QueryOnceError {}
+
 /// Something that can answer a report: the real HID device (uncoil-hid) or a fake in tests.
-/// Implementations retry `busy` replies and skip replies that answer a different command.
+/// Implementations retry `busy` replies and skip replies that answer a different command in `query`.
+/// `query_once` sends the report at most once (for non-idempotent / flash writes).
 pub trait Transport {
     fn query(&mut self, request: &Report) -> anyhow::Result<Reply>;
+    fn query_once(&mut self, request: &Report) -> Result<Reply, QueryOnceError>;
 }
 
 /// Query and require an `ok` status.
@@ -218,7 +247,7 @@ pub enum CommandGroup {
     Power,
     /// `07/01`, `07/81`.
     LowBattery,
-    /// `02/14`, `02/94`, `02/16`, `02/96`, `02/17`, `02/97` (scroll wheel).
+    /// `02/14`, `02/94`, `02/30`, `02/B0`, `02/16`, `02/96`, `02/17`, `02/97` (scroll wheel).
     Scroll,
     /// `00/04`, `00/84`, `00/81`, `00/82`, `00/86`.
     Device,
@@ -233,7 +262,7 @@ impl CommandGroup {
             (0x0F, 0x02) if r.args.get(2) == Some(&0x08) => CommandGroup::Frame,
             (0x0F, _) => CommandGroup::Effect,
             (0x02, 0x0D | 0x8D | 0x0C | 0x8C | 0x84) => CommandGroup::Keymap,
-            (0x02, 0x14 | 0x94 | 0x16 | 0x96 | 0x17 | 0x97) => CommandGroup::Scroll,
+            (0x02, 0x14 | 0x94 | 0x30 | 0xB0 | 0x16 | 0x96 | 0x17 | 0x97) => CommandGroup::Scroll,
             (0x05, _) => CommandGroup::Profile,
             (0x04, 0x05 | 0x85 | 0x06 | 0x86) => CommandGroup::Dpi,
             (0x00, 0x05 | 0x85 | 0x40 | 0xC0) => CommandGroup::Poll,
@@ -343,6 +372,8 @@ mod tests {
         assert_eq!(G::of(&Report::new(1, 0x0F, 0x80, &[])), G::Effect);
         assert_eq!(G::of(&Report::new(1, 0x02, 0x8D, &[1, 26, 0])), G::Keymap);
         assert_eq!(G::of(&Report::new(1, 0x02, 0x14, &[1, 0])), G::Scroll, "scroll mode is not a key map command");
+        assert_eq!(G::of(&Report::new(1, 0x02, 0x30, &[1, 2])), G::Scroll);
+        assert_eq!(G::of(&Report::new(1, 0x02, 0xB0, &[1])), G::Scroll);
         assert_eq!(G::of(&Report::new(1, 0x02, 0x97, &[1])), G::Scroll);
         assert_eq!(G::of(&Report::new(1, 0x00, 0x86, &[])), G::Device);
         assert_eq!(G::of(&Report::new(1, 0x05, 0x81, &[])), G::Profile);
@@ -359,6 +390,10 @@ mod tests {
         fn query(&mut self, r: &Report) -> anyhow::Result<Reply> {
             self.0.push((r.class, r.id));
             Ok(Reply { status: Status::Ok, transaction_id: 0, size: 0, class: r.class, id: r.id, raw: [0; MAX_ARGS] })
+        }
+
+        fn query_once(&mut self, r: &Report) -> Result<Reply, QueryOnceError> {
+            self.query(r).map_err(QueryOnceError::AfterSend)
         }
     }
 

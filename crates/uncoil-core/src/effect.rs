@@ -91,16 +91,63 @@ pub enum Effect {
         #[serde(default = "d_fade")]
         fade_s: f32,
     },
-    /// The desk fills left to right with the system audio peak level, green to yellow to red.
+    /// The desk (or targeted device) fills with the system audio peak level.
     AudioMeter {
         #[serde(default = "one")]
         sensitivity: f32,
+        #[serde(default)]
+        origin: MeterOrigin,
+        #[serde(default)]
+        palette: MeterPalette,
+        #[serde(default)]
+        color: Option<Rgb>,
+        #[serde(default)]
+        background: MeterBackground,
+        #[serde(default)]
+        background_color: Option<Rgb>,
     },
     /// Layers, bottom first. A studio inside a studio is ignored.
     Studio {
         #[serde(default)]
         layers: Vec<StudioLayer>,
     },
+}
+
+/// How the audio meter fills across its span.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MeterOrigin {
+    /// Fills left to right.
+    #[default]
+    Left,
+    /// Expands equally left and right from the midpoint.
+    Center,
+}
+
+/// Colour palette for the audio meter.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MeterPalette {
+    /// Classic VU meter: green -> yellow (60 %) -> red (100 %).
+    #[default]
+    Meter,
+    /// Single solid colour (`color`, defaulting to amber).
+    Single,
+    /// Rainbow spectrum across the meter span.
+    Rainbow,
+}
+
+/// What unlit LEDs of the audio meter show.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MeterBackground {
+    /// Transparent (`alpha = 0`), letting lower Studio layers show through.
+    #[default]
+    Transparent,
+    /// Opaque black (`alpha = 1`), turning unlit LEDs off even over a base layer.
+    Off,
+    /// Opaque custom colour (`background_color`, defaulting to black).
+    Color,
 }
 
 /// One layer of a [`Effect::Studio`].
@@ -231,6 +278,8 @@ pub struct Inputs<'a> {
     pub audio: f32,
     /// Desk extent; `None` = [`Bounds::DEFAULT`].
     pub bounds: Option<Bounds>,
+    /// Per-device body bounds, used so device-scoped Studio layers (e.g. audio meter) span those devices.
+    pub device_bounds: &'a [(String, Bounds)],
     /// Centre of the keyboard on the desk; `None` = [`DEFAULT_WHEEL_CENTER`].
     pub keyboard_center: Option<(f32, f32)>,
 }
@@ -264,15 +313,46 @@ impl Effect {
             Effect::Studio { layers } => layers
                 .iter()
                 .filter(|l| l.enabled && l.opacity > 0.0 && !matches!(l.effect, Effect::Studio { .. }))
-                .map(|l| Layer {
-                    kind: prepare(&l.effect, t, sat, val, inputs),
-                    opacity: l.opacity.min(1.0),
-                    mask: Some(&l.mask),
+                .map(|l| {
+                    let layer_inputs = Inputs { bounds: mask_bounds(&l.mask, inputs), ..*inputs };
+                    Layer {
+                        kind: prepare(&l.effect, t, sat, val, &layer_inputs),
+                        opacity: l.opacity.min(1.0),
+                        mask: Some(&l.mask),
+                    }
                 })
                 .collect(),
             e => vec![Layer { kind: prepare(e, t, sat, val, inputs), opacity: 1.0, mask: None }],
         };
         Frame { layers, sat, val }
+    }
+}
+
+/// Per-layer bounds: for device/key masks, union the targeted devices' bounds when known so
+/// position-relative effects (like the audio meter) span those devices instead of the whole desk.
+fn mask_bounds(mask: &Mask, inputs: &Inputs) -> Option<Bounds> {
+    let union = |acc: Option<Bounds>, b: Bounds| {
+        Some(match acc {
+            None => b,
+            Some(a) => Bounds {
+                min_x: a.min_x.min(b.min_x),
+                min_y: a.min_y.min(b.min_y),
+                max_x: a.max_x.max(b.max_x),
+                max_y: a.max_y.max(b.max_y),
+            },
+        })
+    };
+    match mask {
+        Mask::Devices { ids } => inputs
+            .device_bounds
+            .iter()
+            .filter(|(id, _)| ids.iter().any(|w| w == id))
+            .fold(None, |acc, (_, b)| union(acc, *b))
+            .or(inputs.bounds),
+        Mask::Keys { device, .. } => {
+            inputs.device_bounds.iter().find(|(id, _)| id == device).map(|(_, b)| *b).or(inputs.bounds)
+        }
+        Mask::All | Mask::Lights { .. } => inputs.bounds,
     }
 }
 
@@ -301,14 +381,48 @@ struct Spot {
 }
 
 enum Kind<'a> {
-    Wave { ux: f32, uy: f32, inv_wl: f32, phase: f32 },
+    Wave {
+        ux: f32,
+        uy: f32,
+        inv_wl: f32,
+        phase: f32,
+    },
     Solid(Rgb),
-    Starlight { colors: &'a [Rgb], density: f32, twinkle_s: f32, t: f32 },
-    Fire { front: f32, inv_h: f32, tt: f32 },
-    Wheel { cx: f32, cy: f32, phase: f32 },
-    Reactive { spots: Vec<Spot> },
-    Ripple { spots: Vec<Spot>, half_w: f32 },
-    Meter { min_x: f32, inv_w: f32, fill: f32 },
+    Starlight {
+        colors: &'a [Rgb],
+        density: f32,
+        twinkle_s: f32,
+        t: f32,
+    },
+    Fire {
+        front: f32,
+        inv_h: f32,
+        tt: f32,
+    },
+    Wheel {
+        cx: f32,
+        cy: f32,
+        phase: f32,
+    },
+    Reactive {
+        spots: Vec<Spot>,
+    },
+    Ripple {
+        spots: Vec<Spot>,
+        half_w: f32,
+    },
+    Meter {
+        origin: MeterOrigin,
+        min_x: f32,
+        inv_w: f32,
+        center_x: f32,
+        inv_half: f32,
+        reach: f32,
+        palette: MeterPalette,
+        color: Option<Rgb>,
+        background: MeterBackground,
+        background_color: Option<Rgb>,
+    },
 }
 
 fn prepare<'a>(e: &'a Effect, t: f32, sat: f32, val: f32, inp: &Inputs) -> Kind<'a> {
@@ -357,11 +471,39 @@ fn prepare<'a>(e: &'a Effect, t: f32, sat: f32, val: f32, inp: &Inputs) -> Kind<
             spots: spots(inp.presses, t, fade_s, speed.max(0.0), color, sat, val),
             half_w: (width * 0.5).max(0.1),
         },
-        &Effect::AudioMeter { sensitivity } => {
+        &Effect::AudioMeter { sensitivity, origin, palette, color, background, background_color } => {
             let level = (inp.audio * sensitivity.max(0.0)).clamp(0.0, 1.0);
             let w = (bounds.max_x - bounds.min_x).max(1.0);
-            let fill = if level > 0.0 { bounds.min_x + level * w } else { f32::NEG_INFINITY };
-            Kind::Meter { min_x: bounds.min_x, inv_w: 1.0 / w, fill }
+            let half = (w * 0.5).max(0.5);
+            let center_x = (bounds.min_x + bounds.max_x) * 0.5;
+            let reach = match origin {
+                MeterOrigin::Left => {
+                    if level > 0.0 {
+                        bounds.min_x + level * w
+                    } else {
+                        f32::NEG_INFINITY
+                    }
+                }
+                MeterOrigin::Center => {
+                    if level > 0.0 {
+                        level * half
+                    } else {
+                        f32::NEG_INFINITY
+                    }
+                }
+            };
+            Kind::Meter {
+                origin,
+                min_x: bounds.min_x,
+                inv_w: 1.0 / w,
+                center_x,
+                inv_half: 1.0 / half,
+                reach,
+                palette,
+                color,
+                background,
+                background_color,
+            }
         }
     }
 }
@@ -442,11 +584,44 @@ impl Kind<'_> {
                     s.strength * ring
                 }
             }),
-            &Kind::Meter { min_x, inv_w, fill } => {
-                if x > fill {
-                    return (Rgb::BLACK, 0.0);
-                }
-                (meter_color(((x - min_x) * inv_w).clamp(0.0, 1.0)).scale(val), 1.0)
+            &Kind::Meter {
+                origin,
+                min_x,
+                inv_w,
+                center_x,
+                inv_half,
+                reach,
+                palette,
+                color,
+                background,
+                background_color,
+            } => {
+                let unlit = match background {
+                    MeterBackground::Transparent => (Rgb::BLACK, 0.0),
+                    MeterBackground::Off => (Rgb::BLACK, 1.0),
+                    MeterBackground::Color => (background_color.unwrap_or(Rgb::BLACK).scale(val), 1.0),
+                };
+                let u = match origin {
+                    MeterOrigin::Left => {
+                        if x > reach {
+                            return unlit;
+                        }
+                        ((x - min_x) * inv_w).clamp(0.0, 1.0)
+                    }
+                    MeterOrigin::Center => {
+                        let d = (x - center_x).abs();
+                        if d > reach {
+                            return unlit;
+                        }
+                        (d * inv_half).clamp(0.0, 1.0)
+                    }
+                };
+                let c = match palette {
+                    MeterPalette::Meter => meter_color(u).scale(val),
+                    MeterPalette::Single => color.unwrap_or(Rgb(224, 163, 62)).scale(val),
+                    MeterPalette::Rainbow => rainbow(u * 0.85, sat, val),
+                };
+                (c, 1.0)
             }
         }
     }
@@ -796,7 +971,14 @@ mod tests {
 
     #[test]
     fn audio_meter_fills_left_to_right() {
-        let e = Effect::AudioMeter { sensitivity: 1.0 };
+        let e = Effect::AudioMeter {
+            sensitivity: 1.0,
+            origin: MeterOrigin::Left,
+            palette: MeterPalette::Meter,
+            color: None,
+            background: MeterBackground::Transparent,
+            background_color: None,
+        };
         let b = Bounds { min_x: 0.0, min_y: 0.0, max_x: 10.0, max_y: 5.0 };
         let at = |audio: f32, x: f32| {
             e.at_with(0.0, 1.0, 1.0, &Inputs { audio, bounds: Some(b), ..Default::default() }).color_at(x, 1.0)
@@ -806,9 +988,98 @@ mod tests {
         assert_eq!(at(0.5, 6.0), Rgb::BLACK);
         assert_eq!(at(1.0, 10.0), Rgb(255, 0, 0));
         assert_eq!(at(1.0, 6.0), Rgb(255, 255, 0));
-        let loud = Effect::AudioMeter { sensitivity: 4.0 };
+        let loud = Effect::AudioMeter {
+            sensitivity: 4.0,
+            origin: MeterOrigin::Left,
+            palette: MeterPalette::Meter,
+            color: None,
+            background: MeterBackground::Transparent,
+            background_color: None,
+        };
         let c = loud.at_with(0.0, 1.0, 1.0, &Inputs { audio: 0.25, bounds: Some(b), ..Default::default() });
         assert_ne!(c.color_at(9.9, 1.0), Rgb::BLACK, "sensitivity scales the level");
+    }
+
+    #[test]
+    fn audio_meter_expands_symmetrically_from_center() {
+        let e = Effect::AudioMeter {
+            sensitivity: 1.0,
+            origin: MeterOrigin::Center,
+            palette: MeterPalette::Meter,
+            color: None,
+            background: MeterBackground::Transparent,
+            background_color: None,
+        };
+        let b = Bounds { min_x: 0.0, min_y: 0.0, max_x: 10.0, max_y: 5.0 };
+        let at = |audio: f32, x: f32| {
+            e.at_with(0.0, 1.0, 1.0, &Inputs { audio, bounds: Some(b), ..Default::default() }).color_at(x, 1.0)
+        };
+        assert_eq!(at(0.0, 5.0), Rgb::BLACK);
+        // At 0.5, reach = 2.5 around center 5.0 -> [2.5, 7.5] lit, edges dark.
+        assert_eq!(at(0.5, 5.0), Rgb(0, 255, 0));
+        assert_eq!(at(0.5, 3.0), at(0.5, 7.0));
+        assert_eq!(at(0.5, 1.0), Rgb::BLACK);
+        assert_eq!(at(0.5, 9.0), Rgb::BLACK);
+        // At 1.0, both edges reach red symmetrically.
+        assert_eq!(at(1.0, 0.0), Rgb(255, 0, 0));
+        assert_eq!(at(1.0, 10.0), Rgb(255, 0, 0));
+        assert_eq!(at(1.0, 2.0), at(1.0, 8.0));
+    }
+
+    #[test]
+    fn audio_meter_supports_single_color_and_rainbow() {
+        let b = Bounds { min_x: 0.0, min_y: 0.0, max_x: 10.0, max_y: 5.0 };
+        let cyan = Rgb(38, 198, 218);
+        let single = Effect::AudioMeter {
+            sensitivity: 1.0,
+            origin: MeterOrigin::Center,
+            palette: MeterPalette::Single,
+            color: Some(cyan),
+            background: MeterBackground::Transparent,
+            background_color: None,
+        };
+        let f = single.at_with(0.0, 1.0, 1.0, &Inputs { audio: 0.6, bounds: Some(b), ..Default::default() });
+        assert_eq!(f.color_at(5.0, 1.0), cyan);
+        assert_eq!(f.color_at(2.5, 1.0), cyan);
+        assert_eq!(f.color_at(0.5, 1.0), Rgb::BLACK);
+
+        let rb = Effect::AudioMeter {
+            sensitivity: 1.0,
+            origin: MeterOrigin::Center,
+            palette: MeterPalette::Rainbow,
+            color: None,
+            background: MeterBackground::Transparent,
+            background_color: None,
+        };
+        let f = rb.at_with(0.0, 1.0, 1.0, &Inputs { audio: 1.0, bounds: Some(b), ..Default::default() });
+        assert_eq!(f.color_at(2.0, 1.0), f.color_at(8.0, 1.0));
+        assert_ne!(f.color_at(5.0, 1.0), f.color_at(0.5, 1.0));
+    }
+
+    #[test]
+    fn audio_meter_uses_device_bounds_when_masked_to_device() {
+        let desk_b = Bounds { min_x: 0.0, min_y: 0.0, max_x: 30.0, max_y: 10.0 };
+        let bar_b = Bounds { min_x: 0.0, min_y: 0.0, max_x: 10.0, max_y: 2.0 };
+        let device_bounds = [("bar".to_string(), bar_b)];
+        let e = Effect::Studio {
+            layers: vec![layer(
+                Effect::AudioMeter {
+                    sensitivity: 1.0,
+                    origin: MeterOrigin::Center,
+                    palette: MeterPalette::Meter,
+                    color: None,
+                    background: MeterBackground::Transparent,
+                    background_color: None,
+                },
+                Mask::Devices { ids: vec!["bar".into()] },
+            )],
+        };
+        let inp = Inputs { audio: 0.4, bounds: Some(desk_b), device_bounds: &device_bounds, ..Default::default() };
+        let f = e.at_with(0.0, 1.0, 1.0, &inp);
+        // Centered on bar's midpoint (5.0), not the desk's midpoint (15.0).
+        assert_eq!(f.color_led("bar", "Z", 5.0, 1.0), Rgb(0, 255, 0));
+        assert_eq!(f.color_led("bar", "Z", 3.5, 1.0), f.color_led("bar", "Z", 6.5, 1.0));
+        assert_eq!(f.color_led("bar", "Z", 9.5, 1.0), Rgb::BLACK);
     }
 
     #[test]
@@ -816,13 +1087,58 @@ mod tests {
         let e = Effect::Studio {
             layers: vec![
                 layer(Effect::Static { color: BLUE }, Mask::All),
-                layer(Effect::AudioMeter { sensitivity: 1.0 }, Mask::All),
+                layer(
+                    Effect::AudioMeter {
+                        sensitivity: 1.0,
+                        origin: MeterOrigin::Left,
+                        palette: MeterPalette::Meter,
+                        color: None,
+                        background: MeterBackground::Transparent,
+                        background_color: None,
+                    },
+                    Mask::All,
+                ),
             ],
         };
         let b = Bounds { min_x: 0.0, min_y: 0.0, max_x: 10.0, max_y: 5.0 };
         let f = e.at_with(0.0, 1.0, 1.0, &Inputs { audio: 0.3, bounds: Some(b), ..Default::default() });
         assert_eq!(f.color_at(9.0, 1.0), BLUE);
         assert_eq!(f.color_at(1.0, 1.0).1, 255);
+    }
+
+    #[test]
+    fn audio_meter_background_modes() {
+        let b = Bounds { min_x: 0.0, min_y: 0.0, max_x: 10.0, max_y: 5.0 };
+        let stacked = |background, background_color| Effect::Studio {
+            layers: vec![
+                layer(Effect::Static { color: BLUE }, Mask::All),
+                layer(
+                    Effect::AudioMeter {
+                        sensitivity: 1.0,
+                        origin: MeterOrigin::Left,
+                        palette: MeterPalette::Meter,
+                        color: None,
+                        background,
+                        background_color,
+                    },
+                    Mask::All,
+                ),
+            ],
+        };
+        let inp = Inputs { audio: 0.3, bounds: Some(b), ..Default::default() };
+
+        let transparent = stacked(MeterBackground::Transparent, None);
+        assert_eq!(transparent.at_with(0.0, 1.0, 1.0, &inp).color_at(9.0, 1.0), BLUE);
+
+        let off = stacked(MeterBackground::Off, None);
+        let f_off = off.at_with(0.0, 1.0, 1.0, &inp);
+        assert_eq!(f_off.color_at(9.0, 1.0), Rgb::BLACK);
+        assert_eq!(f_off.color_at(1.0, 1.0).1, 255);
+
+        let tinted = stacked(MeterBackground::Color, Some(RED));
+        let f_tinted = tinted.at_with(0.0, 1.0, 0.5, &inp);
+        assert_eq!(f_tinted.color_at(9.0, 1.0), RED.scale(0.5));
+        assert_eq!(f_tinted.color_at(1.0, 1.0).1, 128);
     }
 
     // ---- studio ----
@@ -916,7 +1232,15 @@ mod tests {
         assert!(!Effect::default().uses_keys());
         assert!(Effect::Reactive { color: None, fade_s: 1.0 }.uses_keys());
         assert!(Effect::Ripple { color: None, speed: 1.0, width: 1.0, fade_s: 1.0 }.uses_keys());
-        assert!(Effect::AudioMeter { sensitivity: 1.0 }.uses_audio());
+        assert!(Effect::AudioMeter {
+            sensitivity: 1.0,
+            origin: MeterOrigin::Left,
+            palette: MeterPalette::Meter,
+            color: None,
+            background: MeterBackground::Transparent,
+            background_color: None,
+        }
+        .uses_audio());
         let mut studio = Effect::Studio {
             layers: vec![
                 layer(Effect::default(), Mask::All),
@@ -955,7 +1279,12 @@ mod tests {
         roundtrip(r#"{"kind":"reactive","color":null,"fade_s":1.0}"#);
         roundtrip(r#"{"kind":"reactive","color":[0,255,0],"fade_s":0.5}"#);
         roundtrip(r#"{"kind":"ripple","color":null,"speed":12.0,"width":1.5,"fade_s":1.2}"#);
-        roundtrip(r#"{"kind":"audio_meter","sensitivity":2.0}"#);
+        roundtrip(
+            r#"{"kind":"audio_meter","sensitivity":2.0,"origin":"left","palette":"meter","color":null,"background":"transparent","background_color":null}"#,
+        );
+        roundtrip(
+            r#"{"kind":"audio_meter","sensitivity":1.5,"origin":"center","palette":"single","color":[38,198,218],"background":"color","background_color":[58,47,160]}"#,
+        );
         let studio = roundtrip(
             r#"{"kind":"studio","layers":[
                 {"name":"Base","enabled":true,"opacity":1.0,
@@ -975,6 +1304,18 @@ mod tests {
     fn json_fills_defaults_for_missing_fields() {
         let e: Effect = serde_json::from_str(r#"{"kind":"ripple"}"#).unwrap();
         assert_eq!(e, Effect::Ripple { color: None, speed: 12.0, width: 1.5, fade_s: 1.0 });
+        let m: Effect = serde_json::from_str(r#"{"kind":"audio_meter","sensitivity":2.0}"#).unwrap();
+        assert_eq!(
+            m,
+            Effect::AudioMeter {
+                sensitivity: 2.0,
+                origin: MeterOrigin::Left,
+                palette: MeterPalette::Meter,
+                color: None,
+                background: MeterBackground::Transparent,
+                background_color: None,
+            }
+        );
         let l: StudioLayer = serde_json::from_str(r#"{"effect":{"kind":"off"}}"#).unwrap();
         assert!(l.enabled && l.opacity == 1.0 && l.mask == Mask::All);
     }
@@ -988,7 +1329,9 @@ mod tests {
         use crate::config::Config;
         use serde_json::{json, Value};
         let defs = crate::device::builtin();
-        let desk = crate::layout::Desk::new(&defs, &Default::default(), |_| false);
+        let desk = crate::layout::Desk::new(&defs, &Default::default(), |id| {
+            matches!(id, "razer-blackwidow-v4-pro-75" | "razer-basilisk-v3-pro" | "razer-goliathus-chroma-extended")
+        });
         // a spread of LEDs over the three devices: corners, middle, underglow, mouse, mat
         let wanted = [
             ("razer-blackwidow-v4-pro-75", ["Escape", "W", "Left Shift", "Space", "Delete", "LU1", "RU5"].as_slice()),
@@ -1018,6 +1361,18 @@ mod tests {
             {"name":"stars","enabled":true,"opacity":0.5,"effect":{"kind":"starlight","colors":[],"density":0.4,"twinkle_s":1.1},"mask":{"kind":"all"}},
             {"name":"rings","enabled":true,"opacity":1,"effect":{"kind":"ripple","color":[0,120,255],"speed":9,"width":2,"fade_s":2},"mask":{"kind":"all"}}
         ]}"#;
+        let studio_device_meter = r#"{"kind":"studio","layers":[
+            {"name":"base","enabled":true,"opacity":1,"effect":{"kind":"static","color":[10,20,30]},"mask":{"kind":"all"}},
+            {"name":"kb_meter","enabled":true,"opacity":1,"effect":{"kind":"audio_meter","sensitivity":1.5,"origin":"center","palette":"meter","color":null},"mask":{"kind":"devices","ids":["razer-blackwidow-v4-pro-75"]}}
+        ]}"#;
+        let studio_meter_bg_off = r#"{"kind":"studio","layers":[
+            {"name":"base","enabled":true,"opacity":1,"effect":{"kind":"static","color":[10,20,30]},"mask":{"kind":"all"}},
+            {"name":"meter","enabled":true,"opacity":1,"effect":{"kind":"audio_meter","sensitivity":1.5,"origin":"center","palette":"meter","color":null,"background":"off","background_color":null},"mask":{"kind":"all"}}
+        ]}"#;
+        let studio_meter_bg_color = r#"{"kind":"studio","layers":[
+            {"name":"base","enabled":true,"opacity":1,"effect":{"kind":"static","color":[10,20,30]},"mask":{"kind":"all"}},
+            {"name":"meter","enabled":true,"opacity":1,"effect":{"kind":"audio_meter","sensitivity":1.5,"origin":"center","palette":"meter","color":null,"background":"color","background_color":[58,47,160]},"mask":{"kind":"all"}}
+        ]}"#;
         let effects: Vec<(&str, &str)> = vec![
             ("wave", r#"{"kind":"wave","angle_deg":35,"period_s":14,"wavelength":26,"reverse":false}"#),
             ("wave reversed", r#"{"kind":"wave","angle_deg":120,"period_s":3,"wavelength":7.5,"reverse":true}"#),
@@ -1039,6 +1394,21 @@ mod tests {
             ("reactive gel", r#"{"kind":"reactive","color":[106,168,79],"fade_s":3}"#),
             ("ripple", r#"{"kind":"ripple","color":null,"speed":14,"width":2,"fade_s":1.5}"#),
             ("audio meter", r#"{"kind":"audio_meter","sensitivity":1.5}"#),
+            (
+                "audio meter center",
+                r#"{"kind":"audio_meter","sensitivity":1.5,"origin":"center","palette":"meter","color":null}"#,
+            ),
+            (
+                "audio meter single",
+                r#"{"kind":"audio_meter","sensitivity":1.5,"origin":"center","palette":"single","color":[38,198,218]}"#,
+            ),
+            (
+                "audio meter rainbow",
+                r#"{"kind":"audio_meter","sensitivity":1.5,"origin":"left","palette":"rainbow","color":null}"#,
+            ),
+            ("studio device meter", studio_device_meter),
+            ("studio meter bg off", studio_meter_bg_off),
+            ("studio meter bg color", studio_meter_bg_color),
             ("studio", studio),
         ];
         let times = [0.0f32, 0.7, 3.3, 12.9];
@@ -1079,13 +1449,18 @@ mod tests {
         }
         assert!(effects.iter().all(|(_, src)| kinds.iter().any(|k| src.contains(&format!("\"kind\":\"{k}\"")))));
         let usage_names: Vec<String> = (0..=255u8).filter_map(crate::features::keymap::usage_name).collect();
+        let device_bounds: serde_json::Map<String, Value> = inputs
+            .device_bounds
+            .iter()
+            .map(|(id, b)| (id.clone(), json!({"minX": b.min_x, "minY": b.min_y, "maxX": b.max_x, "maxY": b.max_y})))
+            .collect();
         let fixtures = json!({
             "about": "Written by `ts_mirror_fixtures` in crates/uncoil-core/src/effect.rs; checked by scripts/check-mirror.mjs.",
             "config_default": Config::default(),
             "effect_defaults": defaults,
             "usage_names": usage_names,
             "owners": crate::owners::shipped().iter().map(|o| o.name.as_str()).collect::<Vec<_>>(),
-            "inputs": {"presses": presses, "audio": audio, "bounds": inputs.bounds.map(|b| json!({"minX": b.min_x, "minY": b.min_y, "maxX": b.max_x, "maxY": b.max_y})), "keyboard_center": inputs.keyboard_center},
+            "inputs": {"presses": presses, "audio": audio, "bounds": inputs.bounds.map(|b| json!({"minX": b.min_x, "minY": b.min_y, "maxX": b.max_x, "maxY": b.max_y})), "device_bounds": device_bounds, "keyboard_center": inputs.keyboard_center},
             "sat": sat,
             "val": val,
             "times": times,

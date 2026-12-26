@@ -10,13 +10,14 @@
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 use uncoil_core::device::{DeviceDef, Kind};
+use uncoil_core::features::actuation;
 use uncoil_core::features::info::DeviceDetails;
 use uncoil_core::features::keymap::{self, Function, Layer};
 use uncoil_core::features::performance as perf;
 use uncoil_core::features::scroll::{self, Setting};
 use uncoil_core::features::{dial, hw_effect, oled, power, profile, Feature};
 use uncoil_core::ipc::{coded, codes, CheckState, FeatureCheck};
-use uncoil_core::proto::{query_read as query_ok, Transport};
+use uncoil_core::proto::{query_read as query_ok, QueryOnceError, Transport};
 
 /// Check results for one connected device, plus what else is read once per connection.
 pub struct Checks {
@@ -118,6 +119,17 @@ impl Transport for LockWatch<'_> {
         }
         r
     }
+
+    fn query_once(
+        &mut self,
+        request: &uncoil_core::proto::Report,
+    ) -> Result<uncoil_core::proto::Reply, QueryOnceError> {
+        let r = self.t.query_once(request);
+        if let Err(QueryOnceError::BeforeSend(e)) = &r {
+            self.busy |= uncoil_hid::guard::is_busy(e);
+        }
+        r
+    }
 }
 
 fn what(f: Feature) -> &'static str {
@@ -132,6 +144,7 @@ fn what(f: Feature) -> &'static str {
         Feature::Lighting => "lighting",
         Feature::HwEffects => "saved lighting effects",
         Feature::Scroll => "scroll wheel settings",
+        Feature::Actuation => "actuation point",
     }
 }
 
@@ -249,7 +262,12 @@ fn check(t: &mut dyn Transport, def: &DeviceDef, tid: u8, f: Feature) -> Result<
             let mut state = scroll::ScrollState::default();
             let mut read = vec![];
             for setting in Setting::ALL.into_iter().filter(|x| s.has(*x)) {
-                let v = scroll::parse(&query_ok(t, &scroll::get(tid, setting)).map_err(e)?, setting).map_err(e)?;
+                let v = scroll::parse_for(
+                    &query_ok(t, &scroll::get_for(tid, setting, s.v2_mode)).map_err(e)?,
+                    setting,
+                    s.v2_mode,
+                )
+                .map_err(e)?;
                 state.apply(setting, v);
                 read.push(format!("{} {}", setting.name(), state.words(setting)));
             }
@@ -261,6 +279,48 @@ fn check(t: &mut dyn Transport, def: &DeviceDef, tid: u8, f: Feature) -> Result<
                 return Err(format!("display brightness reads {b}%"));
             }
             Ok(format!("display brightness {b}%"))
+        }
+        Feature::Actuation => {
+            let _ = def.actuation.as_ref().ok_or("no [actuation] section")?;
+            let roster = def.actuation_keys();
+            let ids = profile::parse_ids(&query_ok(t, &profile::get_ids(tid)).map_err(e)?);
+            if ids.is_empty() {
+                return Err("profile list (05/81) returned no profiles".into());
+            }
+            let active = query_ok(t, &profile::get_active(tid)).ok().and_then(|r| profile::parse_byte_checked(&r));
+            let p = active.filter(|a| ids.contains(a)).unwrap_or(ids[0]);
+            let anchors: Vec<u8> =
+                [26u8, 31, 110].into_iter().filter(|id| roster.iter().any(|k| k.id == *id)).collect();
+            if anchors.is_empty() {
+                return Err("the actuation roster lists none of the keys the check reads (P, A, Esc)".into());
+            }
+            let req = actuation::get_v3(tid, p, &anchors).map_err(e)?;
+            let reply = query_ok(t, &req).map_err(e)?;
+            let parsed = actuation::parse_v3_reply(&reply, p, &anchors).map_err(e)?;
+            let min_raw = actuation::tenths_to_raw(actuation::MIN_TENTHS);
+            // Accept any valid protocol value (0.1–4.0 mm, 1638..=65520) on read-only checks so a board
+            // holding a depth above act.max_tenths (for example 2.8 mm / 45864 from Synapse or an older
+            // build) stays readable and recoverable. actuation_write still enforces MIN_TENTHS..=act.max_tenths.
+            let max_raw = actuation::tenths_to_raw(actuation::MAX_PROTOCOL_TENTHS);
+            let mut parts = Vec::with_capacity(parsed.len());
+            for entry in parsed {
+                let name = roster.iter().find(|k| k.id == entry.key).map(|k| k.name.as_str()).unwrap_or("?");
+                let th = entry.threshold;
+                if th.release_raw == 0 || th.release_raw >= th.press_raw {
+                    return Err(format!(
+                        "{name} reads invalid release/press pair ({}, {}) on profile {p}",
+                        th.release_raw, th.press_raw
+                    ));
+                }
+                if th.press_raw < min_raw || th.press_raw > max_raw {
+                    return Err(format!(
+                        "{name} reads press {} outside {min_raw}..={max_raw} on profile {p}",
+                        th.press_raw
+                    ));
+                }
+                parts.push(format!("{name} {}", actuation::format_mm(actuation::raw_to_tenths(th.press_raw))));
+            }
+            Ok(format!("profile {p}: {}", parts.join(", ")))
         }
         Feature::Lighting | Feature::HwEffects => {
             let m = def.matrix.as_ref().ok_or("no [matrix] section")?;
@@ -357,6 +417,15 @@ mod tests {
             }
             self.dev.query(r)
         }
+
+        fn query_once(&mut self, r: &uncoil_core::proto::Report) -> Result<uncoil_core::proto::Reply, QueryOnceError> {
+            if self.busy {
+                return Err(QueryOnceError::BeforeSend(anyhow::Error::new(uncoil_hid::guard::Busy(
+                    "Razer Basilisk V3 Pro".into(),
+                ))));
+            }
+            self.dev.query_once(r)
+        }
     }
 
     #[test]
@@ -384,5 +453,34 @@ mod tests {
         assert!(check(&mut dev, mouse, 0x1F, Feature::Lighting).is_ok());
         let kb = defs.iter().find(|d| d.id == "razer-blackwidow-v4-pro-75").unwrap();
         assert!(check(&mut dev, kb, 0x1F, Feature::Lighting).is_err(), "mouse regions do not fit the keyboard");
+    }
+
+    #[test]
+    fn actuation_check_validates_range_and_order() {
+        let def = builtin().into_iter().find(|d| d.id == crate::fake::HUNTSMAN_ID).unwrap();
+        let mut dev = FakeDevice::for_def(&def);
+        let msg = check(&mut dev, &def, 0x1F, Feature::Actuation).unwrap();
+        assert!(msg.starts_with("profile 3: P 1.2 mm, A 1.2 mm, ESC 1.2 mm"), "{msg}");
+        assert!(dev.setters().is_empty());
+
+        // A value above the model's write ceiling (2.8 mm = 45864 > 2.7 mm) stays readable for recovery
+        dev.set_actuation(3, 31, actuation::ActuationThreshold { release_raw: 44226, press_raw: 45864 });
+        let msg = check(&mut dev, &def, 0x1F, Feature::Actuation).unwrap();
+        assert!(msg.contains("A 2.8 mm"), "{msg}");
+
+        // Press above protocol max (4.0 mm = 65520) fails
+        dev.set_actuation(3, 31, actuation::ActuationThreshold { release_raw: 65000, press_raw: 65521 });
+        let e = check(&mut dev, &def, 0x1F, Feature::Actuation).unwrap_err();
+        assert!(e.contains("outside"), "{e}");
+
+        // Press below protocol min (0.1 mm = 1638) fails
+        dev.set_actuation(3, 31, actuation::ActuationThreshold { release_raw: 100, press_raw: 1000 });
+        let e = check(&mut dev, &def, 0x1F, Feature::Actuation).unwrap_err();
+        assert!(e.contains("outside"), "{e}");
+
+        // release_raw >= press_raw fails
+        dev.set_actuation(3, 31, actuation::ActuationThreshold { release_raw: 19656, press_raw: 19656 });
+        let e = check(&mut dev, &def, 0x1F, Feature::Actuation).unwrap_err();
+        assert!(e.contains("invalid release/press pair"), "{e}");
     }
 }

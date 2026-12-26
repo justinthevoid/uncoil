@@ -1,103 +1,129 @@
 [
   {
+    "default_function": "button 1",
     "description": "mouse button 1",
     "function": "button 1",
+    "has_original": false,
     "key": 1,
     "layer": "normal",
     "name": "LEFT_CLICK",
     "profile": 1
   },
   {
+    "default_function": "button 2",
     "description": "mouse button 2",
     "function": "button 2",
+    "has_original": false,
     "key": 2,
     "layer": "normal",
     "name": "RIGHT_CLICK",
     "profile": 1
   },
   {
+    "default_function": "button 3",
     "description": "mouse button 3",
     "function": "button 3",
+    "has_original": false,
     "key": 3,
     "layer": "normal",
     "name": "WHEEL_CLICK",
     "profile": 1
   },
   {
+    "default_function": "button 4",
     "description": "mouse button 4",
     "function": "button 4",
+    "has_original": false,
     "key": 4,
     "layer": "normal",
     "name": "BACK",
     "profile": 1
   },
   {
+    "default_function": "button 5",
     "description": "mouse button 5",
     "function": "button 5",
+    "has_original": false,
     "key": 5,
     "layer": "normal",
     "name": "FORWARD",
     "profile": 1
   },
   {
+    "default_function": "button 9",
     "description": "mouse button 9",
     "function": "button 9",
+    "has_original": false,
     "key": 9,
     "layer": "normal",
     "name": "WHEEL_UP",
     "profile": 1
   },
   {
+    "default_function": "button 10",
     "description": "mouse button 10",
     "function": "button 10",
+    "has_original": false,
     "key": 10,
     "layer": "normal",
     "name": "WHEEL_DOWN",
     "profile": 1
   },
   {
+    "default_function": "button 104",
     "description": "mouse button 104",
     "function": "button 104",
+    "has_original": false,
     "key": 52,
     "layer": "normal",
     "name": "WHEEL_LEFT",
     "profile": 1
   },
   {
+    "default_function": "button 105",
     "description": "mouse button 105",
     "function": "button 105",
+    "has_original": false,
     "key": 53,
     "layer": "normal",
     "name": "WHEEL_RIGHT",
     "profile": 1
   },
   {
+    "default_function": "profile 4",
     "description": "next profile",
     "function": "profile 4",
+    "has_original": false,
     "key": 14,
     "layer": "normal",
     "name": "PROFILE_BUTTON",
     "profile": 1
   },
   {
+    "default_function": "dpi 5 1 144 1 144",
     "description": "dpi 5 1 144 1 144",
     "function": "dpi 5 1 144 1 144",
+    "has_original": false,
     "key": 15,
     "layer": "normal",
     "name": "CLUTCH",
     "profile": 1
   },
   {
+    "default_function": "dpi 6",
     "description": "dpi 6",
     "function": "dpi 6",
+    "has_original": false,
     "key": 96,
     "layer": "normal",
     "name": "DPI_BUTTON",
     "profile": 1
   },
   {
+    "default_function": "shortcut 1",
     "description": "shortcut 1",
     "function": "shortcut 1",
+    "has_original": false,
     "key": 106,
     "layer": "normal",
     "name": "SCROLL_MODE",

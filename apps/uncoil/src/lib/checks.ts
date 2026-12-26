@@ -16,7 +16,7 @@ export const productId = (n: number) => '0x' + n.toString(16).toUpperCase().padS
 
 export const FEATURE_NAMES: Record<Feature, string> = {
 	lighting: 'Lighting',
-	hw_effects: 'Onboard effects',
+	hw_effects: 'Built-in effects',
 	keymap: 'Key remapping',
 	profiles: 'Onboard profiles',
 	dial: 'Command dial',
@@ -24,7 +24,8 @@ export const FEATURE_NAMES: Record<Feature, string> = {
 	dpi: 'DPI',
 	poll_rate: 'Polling rate',
 	power: 'Battery and sleep',
-	scroll: 'Scroll wheel'
+	scroll: 'Scroll wheel',
+	actuation: 'Actuation point'
 };
 
 export const STATE_NAMES: Record<CheckState, string> = {
@@ -53,6 +54,8 @@ export function checkReads(feature: Feature, kind: DeviceKind): string {
 			return 'the dial mode';
 		case 'oled':
 			return 'the screen settings';
+		case 'actuation':
+			return 'the actuation points of P, A and Esc';
 		case 'lighting':
 		case 'hw_effects':
 			return 'the lighting layout the device reports';

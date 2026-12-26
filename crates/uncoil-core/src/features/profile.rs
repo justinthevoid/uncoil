@@ -41,6 +41,11 @@ pub fn parse_byte(reply: &Reply) -> u8 {
     reply.raw[0]
 }
 
+/// First argument byte of a scalar reply, returning `None` if the declared data size is 0.
+pub fn parse_byte_checked(reply: &Reply) -> Option<u8> {
+    reply.args().first().copied()
+}
+
 /// `[count, ids…]`, clipped to the declared data size; zero ids dropped.
 pub fn parse_ids(reply: &Reply) -> Vec<u8> {
     let a = reply.args();
@@ -86,5 +91,7 @@ mod tests {
         // mouse: data size 2, [5, 1]
         assert_eq!(parse_ids(&reply(2, &[5, 1])), vec![1]);
         assert_eq!(parse_byte(&reply(1, &[5])), 5);
+        assert_eq!(parse_byte_checked(&reply(1, &[3])), Some(3));
+        assert_eq!(parse_byte_checked(&reply(0, &[3])), None);
     }
 }

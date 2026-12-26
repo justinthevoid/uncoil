@@ -186,7 +186,8 @@ mod tests {
     #[test]
     fn key_events_become_positions_and_ignore_repeats() {
         let inputs = Arc::new(Inputs::new());
-        inputs.set_desk(desk(&defs(), &Config::default(), &[]));
+        let connected = ["razer-blackwidow-v4-pro-75".to_string()];
+        inputs.set_desk(desk(&defs(), &Config::default(), &connected));
         let mut cb = key_callback(inputs.clone(), Arc::new(Registry::default()), Instant::now());
         cb(0x11, false, true); // W down
         cb(0x11, false, true); // auto-repeat
@@ -195,7 +196,7 @@ mod tests {
         cb(0x63, false, true); // a code no layout names: ignored
         let p = inputs.presses(KEEP);
         assert_eq!(p.len(), 2);
-        let w = desk(&defs(), &Config::default(), &[]).key_position("W", |_| true).unwrap();
+        let w = desk(&defs(), &Config::default(), &connected).key_position("W", |_| true).unwrap();
         assert!(p.iter().all(|p| (p.x, p.y) == w));
     }
 }

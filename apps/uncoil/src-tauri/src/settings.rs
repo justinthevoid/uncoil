@@ -8,6 +8,15 @@ use uncoil_core::config::Config;
 /// Lowest and highest battery warning level the app offers; the second warning is fixed at 10 %.
 pub const THRESHOLD_RANGE: (u8, u8) = (15, 50);
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Theme {
+    #[default]
+    System,
+    Light,
+    Dark,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AppSettings {
@@ -19,11 +28,19 @@ pub struct AppSettings {
     pub battery_notifications: bool,
     /// Percent for the first low battery notification.
     pub battery_threshold: u8,
+    /// Window appearance override (`system`, `light`, or `dark`).
+    pub theme: Theme,
 }
 
 impl Default for AppSettings {
     fn default() -> Self {
-        AppSettings { close_to_tray: false, start_in_tray: false, battery_notifications: true, battery_threshold: 20 }
+        AppSettings {
+            close_to_tray: false,
+            start_in_tray: false,
+            battery_notifications: true,
+            battery_threshold: 20,
+            theme: Theme::System,
+        }
     }
 }
 
@@ -77,7 +94,13 @@ mod tests {
     #[test]
     fn defaults_and_missing_fields() {
         let d = AppSettings::default();
-        assert!(!d.close_to_tray && !d.start_in_tray && d.battery_notifications && d.battery_threshold == 20);
+        assert!(
+            !d.close_to_tray
+                && !d.start_in_tray
+                && d.battery_notifications
+                && d.battery_threshold == 20
+                && d.theme == Theme::System
+        );
         let partial: AppSettings = serde_json::from_str(r#"{"close_to_tray": true}"#).unwrap();
         assert_eq!(partial, AppSettings { close_to_tray: true, ..AppSettings::default() });
         assert!(partial.hide_on_close());

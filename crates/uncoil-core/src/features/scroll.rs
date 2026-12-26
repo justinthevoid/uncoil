@@ -6,6 +6,7 @@
 //! | class/id | name | args → reply |
 //! |---|---|---|
 //! | `02/14` / `02/94` | scroll mode | `[VARSTORE, 0 tactile / 1 free spin]`; the get sends `[VARSTORE]` |
+//! | `02/30` / `02/B0` | scroll mode (HyperScroll Gen-2, `v2_mode`) | `[VARSTORE, 0 tactile / 1 free spin / 2 precision tactile]` |
 //! | `02/16` / `02/96` | scroll acceleration | `[VARSTORE, 0 off / 1 on]` |
 //! | `02/17` / `02/97` | Smart Reel | `[VARSTORE, 0 off / 1 on]` |
 //!
@@ -31,8 +32,9 @@ pub enum Setting {
 impl Setting {
     pub const ALL: [Setting; 3] = [Setting::Mode, Setting::Acceleration, Setting::SmartReel];
 
-    fn set_id(self) -> u8 {
+    fn set_id(self, v2_mode: bool) -> u8 {
         match self {
+            Setting::Mode if v2_mode => 0x30,
             Setting::Mode => 0x14,
             Setting::Acceleration => 0x16,
             Setting::SmartReel => 0x17,
@@ -48,12 +50,13 @@ impl Setting {
     }
 }
 
-/// Tactile (notched) or free spin.
+/// Tactile (notched), free spin, or precision tactile (HyperScroll Gen-2).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ScrollMode {
     Tactile,
     FreeSpin,
+    PrecisionTactile,
 }
 
 impl ScrollMode {
@@ -61,6 +64,7 @@ impl ScrollMode {
         match self {
             ScrollMode::Tactile => 0,
             ScrollMode::FreeSpin => 1,
+            ScrollMode::PrecisionTactile => 2,
         }
     }
 
@@ -68,43 +72,66 @@ impl ScrollMode {
         match b {
             0 => Some(ScrollMode::Tactile),
             1 => Some(ScrollMode::FreeSpin),
+            2 => Some(ScrollMode::PrecisionTactile),
             _ => None,
         }
     }
 
-    /// `tactile`, `free-spin` (also `free_spin`, `freespin`).
+    /// `tactile`, `free-spin` (also `free_spin`, `freespin`), `precision-tactile` (also `precision_tactile`, `precision`).
     pub fn parse(s: &str) -> Option<ScrollMode> {
         match s.to_ascii_lowercase().as_str() {
             "tactile" | "notched" => Some(ScrollMode::Tactile),
             "free-spin" | "free_spin" | "freespin" | "free" => Some(ScrollMode::FreeSpin),
+            "precision-tactile" | "precision_tactile" | "precision" => Some(ScrollMode::PrecisionTactile),
             _ => None,
         }
     }
 
-    /// Plain words: `tactile`, `free spin`.
+    /// Plain words: `tactile`, `free spin`, `precision tactile`.
     pub fn words(self) -> &'static str {
         match self {
             ScrollMode::Tactile => "tactile",
             ScrollMode::FreeSpin => "free spin",
+            ScrollMode::PrecisionTactile => "precision tactile",
         }
     }
 }
 
-/// The get report for `s`.
+/// The get report for `s` (v1 scroll mode command `02/94`).
 pub fn get(tid: u8, s: Setting) -> Report {
-    Report::sized(tid, SIZE, CLASS, s.set_id() | 0x80, &[VARSTORE])
+    get_for(tid, s, false)
 }
 
-/// The set report for `s` (stored in the mouse).
+/// The get report for `s`, using `02/B0` for `Setting::Mode` when `v2_mode` is true.
+pub fn get_for(tid: u8, s: Setting, v2_mode: bool) -> Report {
+    Report::sized(tid, SIZE, CLASS, s.set_id(v2_mode) | 0x80, &[VARSTORE])
+}
+
+/// The set report for `s` (stored in the mouse; v1 scroll mode command `02/14`).
 pub fn set(tid: u8, s: Setting, value: u8) -> Report {
-    Report::new(tid, CLASS, s.set_id(), &[VARSTORE, value])
+    set_for(tid, s, value, false)
+}
+
+/// The set report for `s` (stored in the mouse), using `02/30` for `Setting::Mode` when `v2_mode` is true.
+pub fn set_for(tid: u8, s: Setting, value: u8, v2_mode: bool) -> Report {
+    Report::new(tid, CLASS, s.set_id(v2_mode), &[VARSTORE, value])
 }
 
 /// The value in argument 1: 0 or 1.
 pub fn parse(reply: &Reply, s: Setting) -> Result<u8> {
-    match reply.raw[1] {
-        v @ (0 | 1) => Ok(v),
-        v => bail!("{} reads {v}, expected 0 or 1", s.name()),
+    parse_for(reply, s, false)
+}
+
+/// The value in argument 1: 0..=2 for v2 scroll mode, otherwise 0 or 1.
+pub fn parse_for(reply: &Reply, s: Setting, v2_mode: bool) -> Result<u8> {
+    let max = if s == Setting::Mode && v2_mode { 2 } else { 1 };
+    let v = reply.raw[1];
+    if v <= max {
+        Ok(v)
+    } else if max == 2 {
+        bail!("{} reads {v}, expected 0, 1 or 2", s.name())
+    } else {
+        bail!("{} reads {v}, expected 0 or 1", s.name())
     }
 }
 
@@ -194,6 +221,25 @@ mod tests {
         assert_eq!(serde_json::to_string(&s).unwrap(), r#"{"mode":"free_spin","acceleration":true,"smart_reel":null}"#);
         assert_eq!(ScrollMode::parse("Free-Spin"), Some(ScrollMode::FreeSpin));
         assert_eq!(ScrollMode::parse("tactile"), Some(ScrollMode::Tactile));
+        assert_eq!(ScrollMode::parse("precision-tactile"), Some(ScrollMode::PrecisionTactile));
+        assert_eq!(ScrollMode::parse("precision_tactile"), Some(ScrollMode::PrecisionTactile));
+        assert_eq!(ScrollMode::parse("precision"), Some(ScrollMode::PrecisionTactile));
         assert_eq!(ScrollMode::parse("wobbly"), None);
+        assert_eq!(ScrollMode::PrecisionTactile.byte(), 2);
+        assert_eq!(ScrollMode::from_byte(2), Some(ScrollMode::PrecisionTactile));
+        assert_eq!(ScrollMode::PrecisionTactile.words(), "precision tactile");
+        assert_eq!(serde_json::to_string(&ScrollMode::PrecisionTactile).unwrap(), r#""precision_tactile""#);
+        // HyperScroll Gen-2 scroll mode uses 02/30 / 02/B0 with 0..=2.
+        assert_eq!(&set_for(0x1F, Setting::Mode, 2, true).to_wire()[1..11], &[0, 0x1F, 0, 0, 0, 2, 0x02, 0x30, 1, 2]);
+        assert_eq!(&get_for(0x1F, Setting::Mode, true).to_wire()[1..11], &[0, 0x1F, 0, 0, 0, 2, 0x02, 0xB0, 1, 0]);
+        assert!(get_for(0x1F, Setting::Mode, true).is_read_only());
+        assert!(!set_for(0x1F, Setting::Mode, 2, true).is_read_only());
+        assert_eq!(parse_for(&reply(0xB0, &[1, 2]), Setting::Mode, true).unwrap(), 2);
+        assert!(parse_for(&reply(0xB0, &[1, 3]), Setting::Mode, true).is_err());
+        assert!(parse_for(&reply(0x94, &[1, 2]), Setting::Mode, false).is_err());
+        // Acceleration and Smart Reel commands are unchanged when v2_mode is set.
+        assert_eq!(&set_for(0x1F, Setting::Acceleration, 1, true).to_wire()[7..11], &[0x02, 0x16, 1, 1]);
+        assert_eq!(&get_for(0x1F, Setting::SmartReel, true).to_wire()[7..9], &[0x02, 0x97]);
+        assert!(parse_for(&reply(0x96, &[1, 2]), Setting::Acceleration, true).is_err());
     }
 }

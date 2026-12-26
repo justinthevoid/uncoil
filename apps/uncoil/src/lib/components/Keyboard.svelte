@@ -1,4 +1,6 @@
 <script lang="ts" module>
+	const isMac = typeof navigator !== 'undefined' && /Mac/i.test(navigator.userAgent);
+
 	/** Keycap legends for the layout's key names. */
 	const LEGEND: Record<string, string> = {
 		Escape: 'Esc',
@@ -11,9 +13,10 @@
 		'Right Shift': 'Shift',
 		'Left Control': 'Ctrl',
 		'Right Control': 'Ctrl',
-		'Left Windows': 'Win',
-		'Left Alt': 'Alt',
-		'Right Alt': 'Alt',
+		'Left Windows': isMac ? 'Cmd' : 'Win',
+		'Right Windows': isMac ? 'Cmd' : 'Win',
+		'Left Alt': isMac ? 'Opt' : 'Alt',
+		'Right Alt': isMac ? 'Opt' : 'Alt',
 		'Right Fn': 'Fn',
 		'Up Arrow': '↑︎',
 		'Down Arrow': '↓︎',
@@ -31,6 +34,10 @@
 		sub?: string;
 		/** Gel tab across the top of the cap: what kind of change this key carries. */
 		gel?: Gel;
+		/** Neutral marker showing this key was changed by the user, decoupled from its category gel. */
+		changed?: boolean;
+		/** Optional neutral tonal shading from 0 (lightest/earliest) to 1 (darkest/deepest). */
+		tone?: number;
 		/** Can't be selected (not remappable). */
 		fixed?: boolean;
 		/** Accessible description. */
@@ -53,9 +60,20 @@
 		colors?: string[];
 		caps?: Map<string, Cap>;
 		selected?: string | null;
+		/** Optional multi-selection set (used by ActuationView in Per key mode). */
+		selectedKeys?: ReadonlySet<string>;
+		/** Keep the second line (.sub) visible even on narrow boards (e.g. actuation depths). */
+		keepSub?: boolean;
 		onselect?: (shape: string) => void;
 	}
-	let { device, colors, caps, selected = null, onselect }: Props = $props();
+	let { device, colors, caps, selected = null, selectedKeys, keepSub = false, onselect }: Props = $props();
+	const isSelected = (name: string) => (selectedKeys ? selectedKeys.has(name) : selected === name);
+
+	function capAriaLabel(name: string, cap: Cap): string {
+		const base = cap.label ?? name;
+		if (!cap.changed || /\b(changed|differs|modified)\b/i.test(base)) return base;
+		return `${base}, changed`;
+	}
 
 	const ext = $derived(boardExtent(device));
 	const W = $derived(ext.x1 - ext.x0);
@@ -67,6 +85,136 @@
 	/** A box by its corner, relative to the first key's corner (the art's units). */
 	const at = (x: number, y: number, w: number, h: number) => pos(ext.origin[0] + x + w / 2, ext.origin[1] + y + h / 2, w, h);
 	const interactive = $derived(!!onselect);
+	const interactiveKeys = $derived(
+		interactive
+			? keys
+					.map(({ s }) => s)
+					.filter((s) => {
+						const c = caps?.get(s.name);
+						return !!c && !c.fixed;
+					})
+			: []
+	);
+	const interactiveSet = $derived(new Set(interactiveKeys.map((s) => s.name)));
+	const orderedInteractive = $derived([...interactiveKeys].sort((a, b) => (Math.abs(a.y - b.y) > 0.45 ? a.y - b.y : a.x - b.x)));
+
+	let boardEl: HTMLDivElement | undefined = $state();
+	let focusedKey = $state<string | null>(null);
+	const keyButtons = new Map<string, HTMLButtonElement>();
+
+	function registerKey(node: HTMLButtonElement, name: string) {
+		let key = name;
+		keyButtons.set(key, node);
+		return {
+			update(next: string) {
+				if (next !== key) {
+					if (keyButtons.get(key) === node) keyButtons.delete(key);
+					key = next;
+					keyButtons.set(key, node);
+				}
+			},
+			destroy() {
+				if (keyButtons.get(key) === node) keyButtons.delete(key);
+			}
+		};
+	}
+
+	$effect(() => {
+		void selected;
+		if (boardEl && !boardEl.contains(document.activeElement)) {
+			focusedKey = null;
+		}
+	});
+
+	const tabStop = $derived.by(() => {
+		if (!orderedInteractive.length) return null;
+		if (focusedKey && interactiveSet.has(focusedKey)) return focusedKey;
+		if (selected && interactiveSet.has(selected)) return selected;
+		if (selectedKeys) {
+			for (const k of orderedInteractive) {
+				if (selectedKeys.has(k.name)) return k.name;
+			}
+		}
+		return orderedInteractive[0].name;
+	});
+
+	function findNeighbor(cur: Shape, dir: 'left' | 'right' | 'up' | 'down'): Shape | null {
+		let bestSameRow: Shape | null = null;
+		let bestSameRowScore = Infinity;
+		let bestFallback: Shape | null = null;
+		let bestFallbackScore = Infinity;
+
+		for (const cand of interactiveKeys) {
+			if (cand.name === cur.name) continue;
+			if (dir === 'left' || dir === 'right') {
+				const primary = dir === 'right' ? cand.x - cur.x : cur.x - cand.x;
+				if (primary <= 0.1) continue;
+				const yOverlap = Math.min(cur.y + cur.h / 2, cand.y + cand.h / 2) - Math.max(cur.y - cur.h / 2, cand.y - cand.h / 2);
+				const edgeGap =
+					dir === 'right'
+						? Math.max(0, cand.x - cand.w / 2 - (cur.x + cur.w / 2))
+						: Math.max(0, cur.x - cur.w / 2 - (cand.x + cand.w / 2));
+				const dy = Math.abs(cand.y - cur.y);
+				if (yOverlap > 0.2) {
+					const score = edgeGap + dy * 0.5;
+					if (score < bestSameRowScore) {
+						bestSameRowScore = score;
+						bestSameRow = cand;
+					}
+				} else if (dy <= primary * 1.5) {
+					const score = edgeGap + dy * 4;
+					if (score < bestFallbackScore) {
+						bestFallbackScore = score;
+						bestFallback = cand;
+					}
+				}
+			} else {
+				const primary = dir === 'down' ? cand.y - cur.y : cur.y - cand.y;
+				if (primary <= 0.25) continue;
+				const yGap =
+					dir === 'down'
+						? Math.max(0, cand.y - cand.h / 2 - (cur.y + cur.h / 2))
+						: Math.max(0, cur.y - cur.h / 2 - (cand.y + cand.h / 2));
+				const cxDist = Math.max(0, cand.x - cand.w / 2 - cur.x, cur.x - (cand.x + cand.w / 2));
+				const score = yGap * 2.2 + cxDist * 3.5 + Math.abs(cand.x - cur.x) * 0.02;
+				if (score < bestFallbackScore) {
+					bestFallbackScore = score;
+					bestFallback = cand;
+				}
+			}
+		}
+		return bestSameRow ?? bestFallback;
+	}
+
+	function onKeyDown(e: KeyboardEvent, s: Shape) {
+		let target: Shape | null = null;
+		switch (e.key) {
+			case 'ArrowLeft':
+				target = findNeighbor(s, 'left');
+				break;
+			case 'ArrowRight':
+				target = findNeighbor(s, 'right');
+				break;
+			case 'ArrowUp':
+				target = findNeighbor(s, 'up');
+				break;
+			case 'ArrowDown':
+				target = findNeighbor(s, 'down');
+				break;
+			case 'Home':
+				target = orderedInteractive[0] ?? null;
+				break;
+			case 'End':
+				target = orderedInteractive[orderedInteractive.length - 1] ?? null;
+				break;
+			default:
+				return;
+		}
+		if (!target) return;
+		e.preventDefault();
+		focusedKey = target.name;
+		keyButtons.get(target.name)?.focus();
+	}
 
 	const art = $derived(KEYBOARD_ART[device.id]);
 	const frames = $derived(keyFrames(keys.map(({ s }) => s), art?.frames));
@@ -108,7 +256,14 @@
 	});
 </script>
 
-<div class="board" class:lit={!!colors} style:aspect-ratio="{W} / {H}">
+<div
+	bind:this={boardEl}
+	class="board"
+	class:lit={!!colors}
+	style:aspect-ratio="{W} / {H}"
+	role={interactive ? 'group' : undefined}
+	aria-label={interactive ? `${device.name} keyboard` : undefined}
+>
 	{#each lit.bars as b, n (n)}
 		<span class="bar" class:vertical={b.vertical} style={b.style} aria-hidden="true">
 			{#each b.leds as { i } (i)}<span style:--c={colors?.[i]}></span>{/each}
@@ -147,18 +302,28 @@
 		{@const legend = legendFor(s.name)}
 		{#if interactive && cap && !cap.fixed}
 			<button
+				use:registerKey={s.name}
 				type="button"
 				class="key"
 				style:--gel={cap.gel ? `var(--color-gel-${cap.gel})` : undefined}
-				class:sel={selected === s.name}
+				style:--tone={cap.tone !== undefined ? cap.tone : undefined}
+				class:sel={isSelected(s.name)}
+				class:has-gel={!!cap.gel}
+				class:changed={!!cap.changed}
+				class:toned={cap.tone !== undefined}
+				data-changed={cap.changed ? 'true' : undefined}
 				style={pos(s.x, s.y, s.w - 0.14, s.h - 0.14)}
-				aria-pressed={selected === s.name}
-				aria-label={cap.label ?? s.name}
+				tabindex={s.name === tabStop ? 0 : -1}
+				aria-pressed={isSelected(s.name)}
+				aria-label={capAriaLabel(s.name, cap)}
+				onfocus={() => (focusedKey = s.name)}
+				onkeydown={(e) => onKeyDown(e, s)}
 				onclick={() => onselect?.(s.name)}
 			>
 				{#if cap.gel}<span class="tab" aria-hidden="true"></span>{/if}
+				{#if cap.changed}<span class="changed-mark" aria-hidden="true"></span>{/if}
 				<span class="legend">{legend}</span>
-				{#if cap.sub}<span class="sub">{cap.sub}</span>{/if}
+				{#if cap.sub}<span class="sub" class:keep={keepSub}>{cap.sub}</span>{/if}
 			</button>
 		{:else}
 			<span class="key" class:fixed={interactive} style={pos(s.x, s.y, s.w - 0.14, s.h - 0.14)} style:--c={colors?.[i]} aria-hidden="true">
@@ -255,8 +420,20 @@
 	.sub {
 		position: relative;
 	}
+	.key.toned::before {
+		background: color-mix(in oklab, var(--cap), var(--color-ink) calc(var(--tone, 0) * 14%));
+	}
+	button.key:hover {
+		box-shadow: 0 0 0 1px var(--color-seam-2);
+	}
 	button.key:hover::before {
 		background: var(--color-surface-2);
+	}
+	button.key.toned:hover::before {
+		background: color-mix(in oklab, var(--color-surface-2), var(--color-ink) calc(var(--tone, 0) * 10%));
+	}
+	button.key:active::before {
+		background: var(--color-surface-3);
 	}
 	.tab {
 		position: absolute;
@@ -266,6 +443,21 @@
 		right: 0;
 		height: max(3px, 0.45cqw);
 		background: var(--gel);
+	}
+	.changed-mark {
+		position: absolute;
+		z-index: 1;
+		top: max(4px, 0.55cqw);
+		right: max(4px, 0.6cqw);
+		width: max(4px, 0.5cqw);
+		height: max(4px, 0.5cqw);
+		border-radius: 50%;
+		background: var(--color-changed);
+		box-shadow: 0 0 0 1px var(--cap);
+		pointer-events: none;
+	}
+	.key.has-gel .changed-mark {
+		top: calc(max(3px, 0.45cqw) + 2px);
 	}
 	.legend {
 		font-size: clamp(10px, 1.6cqw, 15px);
@@ -283,9 +475,12 @@
 		overflow: hidden;
 		text-overflow: ellipsis;
 	}
+	.sub.keep {
+		font-variant-numeric: tabular-nums;
+	}
 	.key.sel {
-		outline: 2px solid var(--color-select);
-		outline-offset: -1px;
+		box-shadow: 0 0 0 2px var(--color-select);
+		z-index: 1;
 	}
 	.key.fixed {
 		color: var(--color-ink-4);
@@ -293,8 +488,8 @@
 	}
 	button.key:focus-visible {
 		outline: 2px solid var(--color-select);
-		outline-offset: 1px;
-		z-index: 1;
+		outline-offset: 2px;
+		z-index: 2;
 	}
 	.bar {
 		position: absolute;
@@ -318,7 +513,7 @@
 
 	/* Too narrow for a second line: the gel tab alone marks the key; the list below names it. */
 	@container (max-width: 640px) {
-		.sub {
+		.sub:not(.keep) {
 			display: none;
 		}
 	}

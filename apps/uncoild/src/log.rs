@@ -24,8 +24,7 @@ pub fn to_stderr() {
 }
 
 fn path() -> PathBuf {
-    let base = std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."));
-    base.join("uncoil").join("uncoild.log")
+    uncoil_core::config::Config::state_dir().join("uncoild.log")
 }
 
 /// `msg` with control characters written as escapes (`\n`, `\r`, `\t`, `\u{1b}`).

@@ -11,10 +11,10 @@
 	// The desk to scale, lit with live colours from the real effect engine, each device drawn from above in
 	// its real black finish: the mat with its lit edge, the keyboard's caps and side underglow, the mouse's
 	// wheel, logo and strip, and the PC's OpenRGB devices together as one PC, its parts where they sit inside.
-	// Away devices are dimmed. It is a canvas: the wheel zooms, dragging empty space pans, and with Arrange on
+	// Away devices are dimmed. It is a canvas: Ctrl/Cmd+wheel (or pinch) zooms, dragging empty space pans, and with Arrange on
 	// (when `onmove` is given) dragging a device moves it, so the effects cross the desk the way it really is.
 	import { tick, untrack } from 'svelte';
-	import { Maximize, Minus, Move, Plus, RotateCcw } from '@lucide/svelte';
+	import { Maximize, Minus, Move, Pause, Play, Plus, RotateCcw } from '@lucide/svelte';
 	import Keyboard from './Keyboard.svelte';
 	import MouseArt from './MouseArt.svelte';
 	import MatArt from './MatArt.svelte';
@@ -23,9 +23,12 @@
 	import { mouseArt } from '#lib/art/mice.ts';
 	import { boardExtent } from '#lib/art/keyboards.ts';
 	import { isPc, snap } from '#lib/desk.ts';
+	import { shapesInRect, type Light } from '#lib/masks.ts';
 	import { pcParts } from '#lib/pc.ts';
-	import { app } from '#lib/state.svelte.ts';
+	import { app, recordConfigChange } from '#lib/state.svelte.ts';
 	import type { DeskDevice } from '#lib/types.ts';
+
+	const isMac = typeof navigator !== 'undefined' && /Mac/i.test(navigator.userAgent);
 
 	interface Props {
 		desk: DeskDevice[];
@@ -47,8 +50,19 @@
 		onmove?: (ids: string[], dx: number, dy: number) => void;
 		/** Arrange: put every device back where uncoil places it. */
 		onreset?: () => void;
+		/** Optional play/pause state & toggle rendered in the desk toolbar. */
+		paused?: boolean;
+		onpause?: () => void;
+		/** Optional selection mode: brush paints via `onpick`, marquee drags a box and calls `onmarquee`. */
+		selectionTool?: 'brush' | 'marquee';
+		onmarquee?: (lights: Light[], mode: 'replace' | 'add' | 'subtract') => void;
+		/** Optional wheel center crosshair in desk coordinates (`null` = keyboard center). */
+		wheelCenter?: [number, number] | null;
+		onwheelcenter?: (center: [number, number] | null) => void;
+		/** Keep the wheel crosshair visible but non-interactive while picking lights. */
+		wheelPassive?: boolean;
 	}
-	let { desk, colors, away = new Set(), marked, chosen, onpick, ondevice, pickLabel, onmove, onreset }: Props = $props();
+	let { desk, colors, away = new Set(), marked, chosen, onpick, ondevice, pickLabel, onmove, onreset, paused = false, onpause, selectionTool = 'brush', onmarquee, wheelCenter, onwheelcenter, wheelPassive = false }: Props = $props();
 
 	let fitEl: HTMLDivElement | undefined = $state();
 	let deskEl: HTMLDivElement | undefined = $state();
@@ -140,6 +154,7 @@
 		const el = fitEl;
 		if (!el) return;
 		const wheel = (e: WheelEvent) => {
+			if (!e.ctrlKey && !e.metaKey) return;
 			e.preventDefault();
 			zoomAt(e.clientX, e.clientY, zoom * Math.exp(-e.deltaY * (e.deltaMode === 1 ? 0.05 : 0.0015)));
 		};
@@ -170,19 +185,34 @@
 		});
 	});
 
-	// ---- pointer: pick, choose or pan; with Arrange, move -------------------------------------------
+	// ---- pointer: pick, marquee, choose or pan; with Arrange, move ------------------------------------
 	let arranging = $state(false);
 	let picking = false;
 	let lastKey = '';
 	let panFrom: { x: number; y: number; px: number; py: number } | null = null;
 	let panning = $state(false);
+	let marquee = $state<{ startClientX: number; startClientY: number; x0: number; y0: number; x1: number; y1: number; moved: boolean } | null>(null);
+	const marqueeActive = $derived(!arranging && selectionTool === 'marquee' && !!onmarquee);
+
+	$effect(() => {
+		if (!marqueeActive) marquee = null;
+	});
+
+	function toDeskCoords(clientX: number, clientY: number): { x: number; y: number } | null {
+		if (!deskEl) return null;
+		const r = deskEl.getBoundingClientRect();
+		if (!r.width || !r.height) return null;
+		return {
+			x: bounds.x0 + ((clientX - r.left) / r.width) * bounds.w,
+			y: bounds.y0 + ((clientY - r.top) / r.height) * bounds.h
+		};
+	}
 
 	/** The LED under (or nearest to, within ~1 key) a pointer position. The PC's LEDs aren't picked here. */
 	function hitAt(e: PointerEvent): Hit | null {
-		if (!deskEl) return null;
-		const r = deskEl.getBoundingClientRect();
-		const x = bounds.x0 + ((e.clientX - r.left) / r.width) * bounds.w;
-		const y = bounds.y0 + ((e.clientY - r.top) / r.height) * bounds.h;
+		const pt = toDeskCoords(e.clientX, e.clientY);
+		if (!pt) return null;
+		const { x, y } = pt;
 		let best: Hit | null = null;
 		let bestD = 1.1;
 		for (const d of desk) {
@@ -209,10 +239,68 @@
 		panning = true;
 		fitEl?.setPointerCapture(e.pointerId);
 	}
+	const hasKeyboardOnDesk = $derived(desk.some((d) => d.kind === 'keyboard'));
+	const autoWheelCenter = $derived.by((): [number, number] => {
+		const kb = desk.find((d) => d.kind === 'keyboard');
+		if (kb) return [kb.x + kb.w / 2, kb.y + kb.h / 2];
+		return [8.1, 3.1];
+	});
+	const wheelPos = $derived(wheelCenter ?? autoWheelCenter);
+	const isWheelPassive = $derived(wheelPassive || marqueeActive);
+	const wheelInBounds = $derived(
+		wheelPos[0] >= bounds.x0 - 0.5 &&
+			wheelPos[0] <= bounds.x0 + bounds.w + 0.5 &&
+			wheelPos[1] >= bounds.y0 - 0.5 &&
+			wheelPos[1] <= bounds.y0 + bounds.h + 0.5
+	);
+	let wheelDrag = $state(false);
+	function grabWheel(e: PointerEvent) {
+		if (e.button !== 0 || !onwheelcenter) return;
+		e.stopPropagation();
+		(e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+		wheelDrag = true;
+	}
+	function dragWheel(e: PointerEvent) {
+		if (!wheelDrag || !onwheelcenter) return;
+		const pt = toDeskCoords(e.clientX, e.clientY);
+		if (!pt) return;
+		const step = e.altKey ? 20 : 10;
+		onwheelcenter([Math.round(pt.x * step) / step, Math.round(pt.y * step) / step]);
+	}
+	function dropWheel() {
+		wheelDrag = false;
+	}
+	$effect(() => {
+		if (!onwheelcenter || isWheelPassive || arranging || (wheelCenter == null && !wheelInBounds)) {
+			wheelDrag = false;
+		}
+	});
+	function nudgeWheel(e: KeyboardEvent) {
+		if (!onwheelcenter) return;
+		if (e.key === 'Backspace' || e.key === 'Delete') {
+			e.preventDefault();
+			onwheelcenter(null);
+			return;
+		}
+		const step = e.shiftKey ? 1 : 0.25;
+		const d = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] }[e.key];
+		if (!d) return;
+		e.preventDefault();
+		const [cx, cy] = wheelPos;
+		onwheelcenter([Math.round((cx + d[0]) * 100) / 100, Math.round((cy + d[1]) * 100) / 100]);
+	}
+
 	function down(e: PointerEvent) {
-		if ((e.target as Element).closest('.tools, .handle')) return;
+		if ((e.target as Element).closest('.tools, .handle, .wheel-handle')) return;
 		if (e.button === 1 || arranging) return startPan(e);
 		if (e.button !== 0) return;
+		if (marqueeActive) {
+			const pt = toDeskCoords(e.clientX, e.clientY);
+			if (!pt) return;
+			marquee = { startClientX: e.clientX, startClientY: e.clientY, x0: pt.x, y0: pt.y, x1: pt.x, y1: pt.y, moved: false };
+			fitEl?.setPointerCapture(e.pointerId);
+			return;
+		}
 		const h = onpick || ondevice ? hitAt(e) : null;
 		if (!h || (onpick && !h.shape)) return startPan(e);
 		if (!onpick) {
@@ -229,6 +317,17 @@
 			pan = { x: panFrom.px + e.clientX - panFrom.x, y: panFrom.py + e.clientY - panFrom.y };
 			return;
 		}
+		if (marquee) {
+			const pt = toDeskCoords(e.clientX, e.clientY);
+			if (pt) {
+				marquee.x1 = pt.x;
+				marquee.y1 = pt.y;
+			}
+			if (Math.hypot(e.clientX - marquee.startClientX, e.clientY - marquee.startClientY) >= 4) {
+				marquee.moved = true;
+			}
+			return;
+		}
 		if (!onpick || !picking) return;
 		const h = hitAt(e);
 		if (!h || !h.shape) return;
@@ -237,7 +336,26 @@
 		lastKey = k;
 		onpick(h, 'move');
 	}
-	function up() {
+	function up(e: PointerEvent) {
+		if (marquee) {
+			const m = marquee;
+			marquee = null;
+			const mode = e.altKey ? 'subtract' : e.shiftKey ? 'add' : 'replace';
+			const dist = Math.hypot(e.clientX - m.startClientX, e.clientY - m.startClientY);
+			if (dist < 4) {
+				const h = hitAt(e);
+				if (h && h.shape) onmarquee?.([[h.device, h.shape]], mode);
+			} else {
+				const pt = toDeskCoords(e.clientX, e.clientY);
+				onmarquee?.(shapesInRect(desk, { x0: m.x0, y0: m.y0, x1: pt?.x ?? m.x1, y1: pt?.y ?? m.y1 }), mode);
+			}
+		}
+		picking = false;
+		panFrom = null;
+		panning = false;
+	}
+	function cancel() {
+		marquee = null;
 		picking = false;
 		panFrom = null;
 		panning = false;
@@ -271,6 +389,12 @@
 		if (!d) return;
 		e.preventDefault();
 		onmove?.(it.ids, d[0], d[1]);
+	}
+	function handleReset() {
+		if (app.config && Object.keys(app.config.desk ?? {}).length > 0) {
+			recordConfigChange();
+		}
+		onreset?.();
 	}
 	const shiftOf = (id: string) => (drag && drag.ids.includes(id) ? `calc(var(--u) * ${drag.dx}) calc(var(--u) * ${drag.dy})` : undefined);
 	const pcShift = $derived(drag?.key === 'pc' ? `calc(var(--u) * ${drag.dx}) calc(var(--u) * ${drag.dy})` : undefined);
@@ -309,7 +433,7 @@
 	const chosenBox = (d: DeskDevice) => (traced(d) ? box({ x: d.x - 0.35, y: d.y - 0.25, w: d.w + 0.7, h: d.h + 0.5 }) : box({ x: d.x - 0.15, y: d.y - 0.15, w: d.w + 0.3, h: d.h + 0.3 }));
 	const pcChosen = $derived(!!chosen && pcDevs.some((d) => chosen.has(d.id)));
 	const pcAway = $derived(pcDevs.length > 0 && app.status?.openrgb?.state !== 'connected');
-	const interactive = $derived(arranging || !!onpick || !!ondevice);
+	const interactive = $derived(arranging || !!onpick || marqueeActive || !!ondevice);
 </script>
 
 {#if desk.length}
@@ -317,13 +441,13 @@
 	<div
 		class="fit"
 		class:panning
-		class:pickable={!arranging && !!onpick}
-		class:choosable={!arranging && !onpick && !!ondevice}
+		class:pickable={!arranging && (!!onpick || marqueeActive)}
+		class:choosable={!arranging && !onpick && !marqueeActive && !!ondevice}
 		bind:this={fitEl}
 		onpointerdown={down}
 		onpointermove={move}
 		onpointerup={up}
-		onpointercancel={up}
+		onpointercancel={cancel}
 		ondblclick={(e) => e.target === fitEl && fit()}
 	>
 		<div
@@ -367,6 +491,65 @@
 				{#each outlines as o (o.key)}
 					<span class="mark" class:mat-mark={o.mat} style={o.style}></span>
 				{/each}
+				{#if marquee && marquee.moved}
+					<span
+						class="marquee-box"
+						aria-hidden="true"
+						style={box({
+							x: Math.min(marquee.x0, marquee.x1),
+							y: Math.min(marquee.y0, marquee.y1),
+							w: Math.abs(marquee.x1 - marquee.x0),
+							h: Math.abs(marquee.y1 - marquee.y0)
+						})}
+					></span>
+				{/if}
+				{#if onwheelcenter && (wheelCenter != null || wheelInBounds)}
+					{#if isWheelPassive}
+						<span
+							class="wheel-handle passive"
+							class:auto={wheelCenter == null}
+							style:left="{((wheelPos[0] - bounds.x0) / bounds.w) * 100}%"
+							style:top="{((wheelPos[1] - bounds.y0) / bounds.h) * 100}%"
+							aria-hidden="true"
+						>
+							<svg viewBox="0 0 28 28" width="28" height="28" aria-hidden="true">
+								<circle cx="14" cy="14" r="9" class="wh-outer" />
+								<circle cx="14" cy="14" r="9" class="wh-inner" />
+								<path d="M14 2v6M14 20v6M2 14h6M20 14h6" class="wh-outer" />
+								<path d="M14 2v6M14 20v6M2 14h6M20 14h6" class="wh-inner" />
+								<circle cx="14" cy="14" r="2.2" class="wh-dot" />
+							</svg>
+						</span>
+					{:else}
+						<button
+							type="button"
+							class="wheel-handle"
+							class:auto={wheelCenter == null}
+							class:held={wheelDrag}
+							style:left="{((wheelPos[0] - bounds.x0) / bounds.w) * 100}%"
+							style:top="{((wheelPos[1] - bounds.y0) / bounds.h) * 100}%"
+							aria-label="Wheel center ({wheelCenter == null ? (hasKeyboardOnDesk ? 'keyboard center' : 'default center') : `${wheelPos[0].toFixed(1)}, ${wheelPos[1].toFixed(1)}`})"
+							title="Drag to move the wheel center (Alt: finer steps, arrow keys to nudge, double-click or Delete to reset)"
+							onpointerdown={grabWheel}
+							onpointermove={dragWheel}
+							onpointerup={dropWheel}
+							onpointercancel={dropWheel}
+							onkeydown={nudgeWheel}
+							ondblclick={(e) => {
+								e.stopPropagation();
+								onwheelcenter(null);
+							}}
+						>
+							<svg viewBox="0 0 28 28" width="28" height="28" aria-hidden="true">
+								<circle cx="14" cy="14" r="9" class="wh-outer" />
+								<circle cx="14" cy="14" r="9" class="wh-inner" />
+								<path d="M14 2v6M14 20v6M2 14h6M20 14h6" class="wh-outer" />
+								<path d="M14 2v6M14 20v6M2 14h6M20 14h6" class="wh-inner" />
+								<circle cx="14" cy="14" r="2.2" class="wh-dot" />
+							</svg>
+						</button>
+					{/if}
+				{/if}
 			{:else}
 				{#each items as it (it.key)}
 					<button
@@ -388,22 +571,40 @@
 		</div>
 
 		<div class="tools" role="toolbar" aria-label="Desk view">
+			{#if onpause}
+				<button
+					type="button"
+					class="tool"
+					aria-pressed={paused}
+					onclick={onpause}
+					title={paused ? 'Play live lighting preview' : 'Pause live lighting preview'}
+				>
+					{#if paused}<Play size={14} />Play{:else}<Pause size={14} />Pause{/if}
+				</button>
+			{/if}
 			{#if onmove}
 				<button type="button" class="tool" class:on={arranging} aria-pressed={arranging} onclick={() => (arranging = !arranging)} title="Move devices to where they sit on your desk; the effects follow">
 					<Move size={14} />{arranging ? 'Done' : 'Arrange'}
 				</button>
 				{#if arranging && onreset}
-					<button type="button" class="tool" onclick={onreset} title="Put every device back where uncoil places it"><RotateCcw size={14} />Reset</button>
+					<button type="button" class="tool" onclick={handleReset} title="Put every device back where uncoil places it"><RotateCcw size={14} />Reset arrangement</button>
 				{/if}
 			{/if}
-			<button type="button" class="tool icon" onclick={() => zoomBy(1 / 1.25)} aria-label="Zoom out" disabled={zoom <= 0.5}><Minus size={14} /></button>
+			<button type="button" class="tool icon" onclick={() => zoomBy(1 / 1.25)} aria-label="Zoom out" title={isMac ? 'Zoom out (⌘+scroll or pinch)' : 'Zoom out (Ctrl+scroll)'} disabled={zoom <= 0.5}><Minus size={14} /></button>
 			<span class="zoom" aria-live="polite">{Math.round(zoom * 100)}%</span>
-			<button type="button" class="tool icon" onclick={() => zoomBy(1.25)} aria-label="Zoom in" disabled={zoom >= 6}><Plus size={14} /></button>
+			<button type="button" class="tool icon" onclick={() => zoomBy(1.25)} aria-label="Zoom in" title={isMac ? 'Zoom in (⌘+scroll or pinch)' : 'Zoom in (Ctrl+scroll)'} disabled={zoom >= 6}><Plus size={14} /></button>
 			<button type="button" class="tool icon" onclick={fit} aria-label="Fit the desk" title="Fit the desk (or double-click empty space)" disabled={fitted}><Maximize size={14} /></button>
 		</div>
 		{#if arranging}
 			<p class="arrange-hint">Drag devices to where they sit on your desk. Effects like the wave follow.</p>
 		{/if}
+	</div>
+{:else if app.statusKnown}
+	<div class="fit empty-stage">
+		<div class="empty">
+			<p class="empty-title">{app.status ? 'No devices detected' : 'Engine isn’t running'}</p>
+			<p class="empty-note">{app.status ? 'Connect a Razer device and it will appear on your desk automatically.' : 'Start uncoild to detect connected Razer devices.'}</p>
+		</div>
 	</div>
 {/if}
 
@@ -456,9 +657,71 @@
 	.chosen {
 		position: absolute;
 		border-radius: calc(var(--u) * 0.45);
-		outline: 2px dashed #f4f1ec;
-		box-shadow: 0 0 0 2px rgb(15 14 13 / 0.85);
+		outline: 2px dashed var(--desk-select-outer);
+		box-shadow: 0 0 0 2px var(--desk-select-inner);
 		pointer-events: none;
+	}
+	.marquee-box {
+		position: absolute;
+		border-radius: 3px;
+		border: 1.5px dashed var(--desk-select-outer);
+		background: rgb(238 234 228 / 0.12);
+		box-shadow:
+			0 0 0 1px var(--desk-select-inner),
+			inset 0 0 0 1px var(--desk-select-inner);
+		pointer-events: none;
+		z-index: 2;
+	}
+	.wheel-handle {
+		position: absolute;
+		z-index: 4;
+		display: grid;
+		place-items: center;
+		width: 30px;
+		height: 30px;
+		padding: 0;
+		border: 0;
+		border-radius: 50%;
+		background: transparent;
+		translate: -50% -50%;
+		cursor: grab;
+		touch-action: none;
+	}
+	.wheel-handle.held {
+		cursor: grabbing;
+	}
+	.wheel-handle:focus-visible {
+		outline: 2px solid var(--desk-select-outer);
+		box-shadow: 0 0 0 4px var(--desk-select-inner);
+	}
+	.wheel-handle.passive {
+		pointer-events: none;
+		opacity: 0.45;
+		cursor: default;
+	}
+	.wheel-handle svg {
+		display: block;
+		pointer-events: none;
+	}
+	.wheel-handle .wh-outer {
+		fill: none;
+		stroke: var(--desk-select-inner);
+		stroke-width: 3.6;
+		stroke-linecap: round;
+	}
+	.wheel-handle .wh-inner {
+		fill: none;
+		stroke: var(--desk-select-outer);
+		stroke-width: 1.7;
+		stroke-linecap: round;
+	}
+	.wheel-handle.auto circle.wh-inner {
+		stroke-dasharray: 3 3;
+	}
+	.wheel-handle .wh-dot {
+		fill: var(--desk-select-outer);
+		stroke: var(--desk-select-inner);
+		stroke-width: 1.2;
 	}
 	.dev {
 		position: absolute;
@@ -498,8 +761,8 @@
 	}
 	.handle:hover,
 	.handle.held {
-		outline: 2px dashed #f4f1ec;
-		box-shadow: 0 0 0 2px rgb(15 14 13 / 0.85);
+		outline: 2px dashed var(--desk-select-outer);
+		box-shadow: 0 0 0 2px var(--desk-select-inner);
 		z-index: 1;
 	}
 	.handle:focus-visible {
@@ -545,11 +808,15 @@
 		gap: 6px;
 		height: 28px;
 		padding: 0 10px;
+		border: 1px solid transparent;
 		border-radius: var(--radius-sm);
+		background: transparent;
 		font-size: 12px;
 		font-weight: 600;
 		color: var(--color-ink);
-		transition: background-color var(--t-fast) var(--ease);
+		transition:
+			background-color var(--t-fast) var(--ease),
+			border-color var(--t-fast) var(--ease);
 	}
 	.tool.icon {
 		width: 28px;
@@ -558,13 +825,24 @@
 	}
 	.tool:hover:not(:disabled) {
 		background: var(--color-surface-2);
+		border-color: var(--color-seam);
+	}
+	.tool:active:not(:disabled) {
+		background: var(--color-surface-3);
+		border-color: var(--color-ink-3);
 	}
 	.tool:disabled {
 		opacity: 0.4;
 	}
 	.tool.on {
+		border-color: var(--color-ink);
 		background: var(--color-ink);
 		color: var(--color-ground);
+	}
+	.tool.on:hover:not(:disabled) {
+		background: var(--color-ink);
+		border-color: var(--color-ink);
+		opacity: 0.88;
 	}
 	.tool:focus-visible {
 		outline: 2px solid var(--color-select);
@@ -589,5 +867,27 @@
 		font-size: 12px;
 		color: var(--color-ink-2);
 		pointer-events: none;
+	}
+	.empty-stage {
+		cursor: default;
+	}
+	.empty {
+		display: grid;
+		gap: 4px;
+		padding: 20px 24px;
+		border: var(--hair);
+		border-radius: var(--radius-lg);
+		background: var(--color-surface);
+		text-align: center;
+	}
+	.empty-title {
+		margin: 0;
+		color: var(--color-ink);
+		font-weight: 600;
+	}
+	.empty-note {
+		margin: 0;
+		color: var(--color-ink-3);
+		font-size: 12px;
 	}
 </style>

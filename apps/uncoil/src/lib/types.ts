@@ -28,8 +28,19 @@ export type WheelEffect = { kind: 'wheel'; period_s: number; reverse: boolean; c
 export type ReactiveEffect = { kind: 'reactive'; color: Rgb | null; fade_s: number };
 /** A ring spreads across the desk from each pressed key. Needs key input. */
 export type RippleEffect = { kind: 'ripple'; color: Rgb | null; speed: number; width: number; fade_s: number };
-/** The desk fills left to right with the system audio level, green to yellow to red. */
-export type AudioMeterEffect = { kind: 'audio_meter'; sensitivity: number };
+export type MeterOrigin = 'left' | 'center';
+export type MeterPalette = 'meter' | 'single' | 'rainbow';
+export type MeterBackground = 'transparent' | 'off' | 'color';
+/** The desk (or targeted device) fills with the system audio level. */
+export type AudioMeterEffect = {
+	kind: 'audio_meter';
+	sensitivity: number;
+	origin: MeterOrigin;
+	palette: MeterPalette;
+	color: Rgb | null;
+	background: MeterBackground;
+	background_color: Rgb | null;
+};
 /** A layered composition (Chroma Studio style), bottom layer first. */
 export type StudioEffect = { kind: 'studio'; layers: StudioLayer[] };
 
@@ -84,6 +95,15 @@ export interface Placement {
 	y: number;
 }
 
+export interface LightingScene {
+	id: string;
+	name: string;
+	effect: Effect;
+	brightness: number;
+	saturation: number;
+	pinned_to_tray: boolean;
+}
+
 export interface Config {
 	effect: Effect;
 	brightness: number;
@@ -94,6 +114,8 @@ export interface Config {
 	/** Older configs: `true` means `openrgb.mode = "hardware"`. Kept while the engine still reads it. */
 	openrgb_hardware_rainbow?: boolean;
 	openrgb?: OpenRgbConfig;
+	/** Saved lighting presets (omitted from JSON when empty so `Config::default()` stays unchanged). */
+	scenes?: LightingScene[];
 }
 
 /** How uncoil uses OpenRGB for the PC's other lighting (motherboard, RAM, GPU). */
@@ -228,7 +250,7 @@ export interface UnknownDevice {
 
 // ---- control pipe (uncoil_core::ipc). Keep in sync with crates/uncoil-core/src/{ipc,features/*}.rs ----
 
-export type Feature = 'lighting' | 'hw_effects' | 'keymap' | 'profiles' | 'dial' | 'oled' | 'dpi' | 'poll_rate' | 'power' | 'scroll';
+export type Feature = 'lighting' | 'hw_effects' | 'keymap' | 'profiles' | 'dial' | 'oled' | 'dpi' | 'poll_rate' | 'power' | 'scroll' | 'actuation';
 /** `experimental`: set up from OpenRazer/OpenRGB data, not yet confirmed on real hardware. */
 export type Support = 'supported' | 'experimental';
 /** A read-only check that gates onboard writes on experimental devices. Supported devices: `not_needed`. */
@@ -260,6 +282,47 @@ export interface KeyInfo {
 	led: string | null;
 }
 
+export interface ActuationCapabilities {
+	min_tenths: number;
+	max_tenths: number;
+	step_tenths: number;
+	default_tenths: number;
+	keys: KeyInfo[];
+}
+
+export interface KeyActuation {
+	profile: number;
+	key: number;
+	name: string;
+	led?: string | null;
+	threshold: { release_raw: number; press_raw: number };
+	press_tenths: number;
+	release_tenths: number;
+	has_original: boolean;
+	original_press_tenths?: number | null;
+	ambiguous_original: boolean;
+}
+
+export interface ActuationDump {
+	profile: number;
+	active_profile: number | null;
+	profiles: number[];
+	keys: KeyActuation[];
+}
+
+export interface ActuationWriteResult {
+	profile: number;
+	before: KeyActuation[];
+	after: KeyActuation[];
+	applied_keys: number[];
+	unchanged_keys: number[];
+	skipped_keys: number[];
+	unknown_keys: number[];
+	verified: boolean;
+	unchanged: boolean;
+	partial_error?: string | null;
+}
+
 export interface Capabilities {
 	id: string;
 	name: string;
@@ -276,6 +339,10 @@ export interface Capabilities {
 	checks: FeatureCheck[];
 	/** Features of a supported device not yet confirmed on it (their writes wait for a check). */
 	unverified?: Feature[];
+	actuation?: ActuationCapabilities | null;
+	dpi_storage?: 'nostore' | 'varstore' | null;
+	dpi_step?: number | null;
+	scroll_modes?: ('tactile' | 'free_spin' | 'precision_tactile')[];
 }
 
 /** `capabilities` with `probe`: `0F/80` regions and, per region LED, the firmware effects it lists. */
@@ -292,6 +359,12 @@ export interface KeyMapping {
 	/** Spec string, e.g. `"key PRINT_SCREEN"`, `"razer 11"`, `"button 4"`, `"off"`. */
 	function: string;
 	description: string;
+	/** Factory mapping on the normal layer, when recorded in the device definition. */
+	default_function?: string | null;
+	/** True when the journal has a recorded original for this key on this profile and layer. */
+	has_original?: boolean;
+	/** Original mapping recorded before uncoil's first write attempt to this key. */
+	original_function?: string | null;
 }
 
 export interface WriteResult<T> {
@@ -354,6 +427,15 @@ export interface PerformanceState {
 	poll_rates: number[];
 }
 
+/** Cached wireless battery reading from the app's background battery monitor (src-tauri `battery::BatteryReading`). */
+export interface BatteryReading {
+	id: string;
+	name: string;
+	battery_pct: number | null;
+	charging: boolean | null;
+	updated_unix: number;
+}
+
 /** `power.get`. */
 export interface PowerState {
 	battery_pct: number | null;
@@ -366,7 +448,7 @@ export interface PowerState {
 
 /** `scroll.get`. null = not supported or unreadable. `scroll.set` takes any of them plus `write: true`. */
 export interface ScrollState {
-	mode: 'tactile' | 'free_spin' | null;
+	mode: 'tactile' | 'free_spin' | 'precision_tactile' | null;
 	acceleration: boolean | null;
 	smart_reel: boolean | null;
 }
@@ -382,6 +464,9 @@ export interface DeviceDetails {
 	variant: string | null;
 }
 
+/** Appearance override for the app window. */
+export type Theme = 'system' | 'light' | 'dark';
+
 /** The app's own preferences (src-tauri `AppSettings`, `%APPDATA%\uncoil\app.json`), not the engine's config. */
 export interface AppSettings {
 	/** Closing the window hides it to the tray instead of quitting. */
@@ -391,4 +476,13 @@ export interface AppSettings {
 	battery_notifications: boolean;
 	/** Percent; a second warning comes at 10 %. */
 	battery_threshold: number;
+	/** Window appearance override; missing on older files means `system`. */
+	theme?: Theme;
+}
+
+/** Tail of the daemon's log file (`uncoild.log`), with home-directory paths redacted. */
+export interface EngineLog {
+	exists: boolean;
+	lines: string[];
+	truncated: boolean;
 }

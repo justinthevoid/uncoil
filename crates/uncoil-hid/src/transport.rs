@@ -1,13 +1,13 @@
-use anyhow::{Context, Result};
+use anyhow::{anyhow, Context, Result};
 use hidapi::{HidApi, HidDevice};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::ffi::{CStr, CString};
 use std::sync::Arc;
 use std::thread::sleep;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use uncoil_core::config::UnknownDevice;
 use uncoil_core::device::{DeviceDef, UsbEndpoint};
-use uncoil_core::proto::{self, DeviceMode, Reply, Report, Status, Transport, WIRE_LEN};
+use uncoil_core::proto::{self, DeviceMode, QueryOnceError, Reply, Report, Status, Transport, WIRE_LEN};
 
 use crate::guard;
 
@@ -155,6 +155,7 @@ impl LiveDevice {
         self.dev.send_feature_report(&self.endpoint.wire(r))?;
         sleep(self.reply_wait(Duration::from_millis(2)));
         let mut buf = [0u8; WIRE_LEN];
+        buf[0] = self.endpoint.report_id;
         self.dev.get_feature_report(&mut buf)?;
         Ok(proto::reply_status(&buf))
     }
@@ -171,6 +172,7 @@ impl LiveDevice {
         for _ in 0..4 {
             self.dev.send_feature_report(&wire)?;
             sleep(self.reply_wait(Duration::from_millis(1)));
+            buf[0] = self.endpoint.report_id;
             self.dev.get_feature_report(&mut buf)?;
             match proto::reply_status(&buf) {
                 Status::Busy => {
@@ -233,8 +235,15 @@ impl LiveDevice {
             self.dev.send_feature_report(&wire)?;
             for read in 0..6u64 {
                 sleep(first + Duration::from_millis(2 * read + 4 * attempt));
-                self.dev.get_feature_report(&mut buf)?;
-                let reply = Reply::parse(&buf).context("short reply")?;
+                buf[0] = self.endpoint.report_id;
+                let n = self.dev.get_feature_report(&mut buf)?;
+                if n != WIRE_LEN {
+                    // short read: treat as retryable rather than parsing stale bytes left in buf
+                    continue;
+                }
+                let Some(reply) = Reply::parse(&buf[..n]) else {
+                    continue;
+                };
                 if !reply.answers(r) {
                     // still the previous command's reply (or another program's): read again, then resend
                     last = Some(reply);
@@ -254,11 +263,61 @@ impl LiveDevice {
             _ => anyhow::bail!("no reply to {:02X}/{:02X} from {}", r.class, r.id, self.def.name),
         }
     }
+
+    /// Send a command **at most once** (under the Razer device lock), then poll for its reply up to 500 ms.
+    /// Lock contention returns [`QueryOnceError::BeforeSend`]; any error during or after sending returns
+    /// [`QueryOnceError::AfterSend`].
+    pub fn query_once(&mut self, r: &Report) -> Result<Reply, QueryOnceError> {
+        let def = self.def.clone();
+        match guard::razer().for_command(&def.name, || Ok(self.query_once_unlocked(r))) {
+            Ok(inner) => inner,
+            Err(lock_err) => Err(QueryOnceError::BeforeSend(lock_err)),
+        }
+    }
+
+    fn query_once_unlocked(&mut self, r: &Report) -> Result<Reply, QueryOnceError> {
+        let wire = self.endpoint.wire(r);
+        let mut buf = [0u8; WIRE_LEN];
+        let first = self.reply_wait(Duration::from_millis(5));
+        let start = Instant::now();
+        let deadline = start + Duration::from_millis(500);
+        self.dev.send_feature_report(&wire).map_err(|e| QueryOnceError::AfterSend(e.into()))?;
+        let mut wait = first;
+        loop {
+            sleep(wait);
+            wait = Duration::from_millis(5);
+            buf[0] = self.endpoint.report_id;
+            let n = self.dev.get_feature_report(&mut buf).map_err(|e| QueryOnceError::AfterSend(e.into()))?;
+            if n == WIRE_LEN {
+                if let Some(reply) = Reply::parse(&buf[..n]) {
+                    if reply.answers(r) {
+                        if matches!(reply.status, Status::Busy | Status::New) {
+                            self.busy_retries += 1;
+                        } else {
+                            return Ok(reply);
+                        }
+                    }
+                }
+            }
+            if Instant::now() >= deadline {
+                return Err(QueryOnceError::AfterSend(anyhow!(
+                    "timed out waiting for {:02X}/{:02X} reply from {}",
+                    r.class,
+                    r.id,
+                    self.def.name
+                )));
+            }
+        }
+    }
 }
 
 impl Transport for LiveDevice {
     fn query(&mut self, request: &Report) -> anyhow::Result<Reply> {
         LiveDevice::query(self, request)
+    }
+
+    fn query_once(&mut self, request: &Report) -> Result<Reply, QueryOnceError> {
+        LiveDevice::query_once(self, request)
     }
 }
 

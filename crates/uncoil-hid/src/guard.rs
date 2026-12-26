@@ -90,7 +90,7 @@ impl RazerLock {
         #[cfg(not(windows))]
         {
             let _ = name;
-            RazerLock { opened: Opened::Without("not Windows".into()) }
+            RazerLock { opened: Opened::Without("not needed on this OS".into()) }
         }
     }
 

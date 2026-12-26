@@ -6,11 +6,12 @@
 //! hardware.
 
 use std::collections::HashMap;
-use uncoil_core::device::{DeviceDef, UsbEndpoint};
+use uncoil_core::device::{DeviceDef, Kind, UsbEndpoint};
+use uncoil_core::features::actuation::{self, ActuationThreshold};
 use uncoil_core::features::keymap::{Function, KeymapDef};
 use uncoil_core::features::performance::{Dpi, DpiStages, PollKind};
 use uncoil_core::features::Feature;
-use uncoil_core::proto::{Reply, Report, Status, Transport, MAX_ARGS};
+use uncoil_core::proto::{QueryOnceError, Reply, Report, Status, Transport, MAX_ARGS};
 
 /// The experimental mouse `uncoild --fake` adds. Used only when `devices/experimental/` has no file for it;
 /// the fake normally serves the real file, and its DPI, poll-rate and power answers follow that file's
@@ -60,6 +61,7 @@ keys = [
 "#;
 
 pub const DEATHADDER_ID: &str = "razer-deathadder-v3-pro";
+pub const HUNTSMAN_ID: &str = "razer-huntsman-v3-pro-low-profile-tkl-8khz";
 
 /// The experimental DeathAdder V3 Pro: the compiled-in file when there is one, else the contract's.
 pub fn deathadder() -> DeviceDef {
@@ -80,9 +82,12 @@ pub fn fake_defs() -> Vec<std::sync::Arc<DeviceDef>> {
 }
 
 /// The devices `uncoild --fake` shows as connected: the supported keyboard and mouse (devices with a key
-/// map) and the experimental DeathAdder V3 Pro.
+/// map), the experimental DeathAdder V3 Pro, and the experimental Huntsman V3 Pro LP TKL 8KHz.
 pub fn connected_fakes(defs: &[std::sync::Arc<DeviceDef>]) -> Vec<std::sync::Arc<DeviceDef>> {
-    defs.iter().filter(|d| (!d.is_experimental() && d.has(Feature::Keymap)) || d.id == DEATHADDER_ID).cloned().collect()
+    defs.iter()
+        .filter(|d| (!d.is_experimental() && d.has(Feature::Keymap)) || d.id == DEATHADDER_ID || d.id == HUNTSMAN_ID)
+        .cloned()
+        .collect()
 }
 
 /// The Razer device without a definition that `uncoild --fake` reports in `status` (a product id no device
@@ -108,10 +113,23 @@ struct Perf {
     low_battery_raw: u8,
 }
 
+#[cfg(test)]
+#[derive(Debug, Clone, Copy)]
+pub enum FakeWriteFail {
+    BeforeSend,
+    AfterSend,
+    CorruptEcho,
+}
+
 pub struct FakeDevice {
     keymap: Option<KeymapDef>,
     /// (profile, key, layer) -> (function id, data)
     keys: HashMap<(u8, u8, u8), (u8, Vec<u8>)>,
+    /// (profile, key) -> raw actuation pair (when the file has `[actuation]`)
+    actuation: HashMap<(u8, u8), ActuationThreshold>,
+    profile_max: u8,
+    profile_ids: Vec<u8>,
+    active_profile: u8,
     echo_layer: bool,
     dial_mode: u8,
     oled_brightness: u8,
@@ -132,6 +150,12 @@ pub struct FakeDevice {
     sent: Vec<(u8, u8, Vec<u8>, u8)>,
     /// A command that answers `fail` (tests of writes that stop part-way).
     fail: Option<(u8, u8)>,
+    #[cfg(test)]
+    write_fail: Option<(usize, FakeWriteFail)>,
+    #[cfg(test)]
+    once_writes: usize,
+    #[cfg(test)]
+    fail_next_get_after_writes: Option<usize>,
 }
 
 fn stages(list: &[u16], active: u8) -> DpiStages {
@@ -154,6 +178,29 @@ impl FakeDevice {
             }
         }
         let keyboard = def.id == "razer-blackwidow-v4-pro-75";
+        let huntsman = def.id == HUNTSMAN_ID;
+        let (profile_max, profile_ids, active_profile) =
+            if huntsman { (6, vec![1, 2, 3, 4, 5, 6], 3) } else { (5, vec![1], 1) };
+        let mut actuation_map = HashMap::new();
+        if let Some(act) = &def.actuation {
+            for &p in &profile_ids {
+                for k in def.actuation_keys() {
+                    let th = if huntsman && p == 2 {
+                        if k.id == 127 {
+                            ActuationThreshold { release_raw: 21294, press_raw: 24570 }
+                        } else {
+                            ActuationThreshold { release_raw: 22932, press_raw: 24570 }
+                        }
+                    } else if huntsman {
+                        ActuationThreshold { release_raw: 18018, press_raw: 19656 }
+                    } else {
+                        let press_raw = actuation::tenths_to_raw(act.default_tenths);
+                        ActuationThreshold { release_raw: press_raw - act.release_delta, press_raw }
+                    };
+                    actuation_map.insert((p, k.id), th);
+                }
+            }
+        }
         let perf = if def.id == DEATHADDER_ID {
             Perf {
                 dpi: Dpi { x: 800, y: 800 },
@@ -190,17 +237,28 @@ impl FakeDevice {
         let mut dev = FakeDevice {
             keymap: def.keymap.clone(),
             keys,
+            actuation: actuation_map,
+            profile_max,
+            profile_ids,
+            active_profile,
             echo_layer: keyboard,
             dial_mode: 0,
             oled_brightness: 100,
             regions: if keyboard {
                 vec![5, 25, 3, 6, 18]
             } else if def.has(Feature::Lighting) {
-                vec![1, 25, 3, 1, 1, 4, 25, 3, 1, 1, 10, 25, 3, 1, 11]
+                if def.kind == Kind::Keyboard {
+                    def.matrix
+                        .as_ref()
+                        .map(|m| vec![def.hw_effects.as_ref().map_or(5, |h| h.led), 25, 3, m.rows as u8, m.cols as u8])
+                        .unwrap_or_default()
+                } else {
+                    vec![1, 25, 3, 1, 1, 4, 25, 3, 1, 1, 10, 25, 3, 1, 11]
+                }
             } else {
                 vec![]
             },
-            effects: if keyboard { (0..=9).collect() } else { vec![0, 1, 2, 3, 5, 8] },
+            effects: if keyboard || huntsman { (0..=9).collect() } else { vec![0, 1, 2, 3, 5, 8] },
             dpi: def.has(Feature::Dpi),
             poll: def.poll_rate.as_ref().filter(|_| def.has(Feature::PollRate)).map(|p| p.kind),
             power: def.has(Feature::Power),
@@ -209,16 +267,24 @@ impl FakeDevice {
             scroll: def.has(Feature::Scroll).then_some([0, 1, 0]),
             firmware: if keyboard {
                 [1, 3]
+            } else if huntsman {
+                [1, 1]
             } else if def.id == DEATHADDER_ID {
                 [1, 2]
             } else {
                 [1, 4]
             },
             // US layout, black
-            keyboard_info: keyboard.then_some([1, 0x00]),
+            keyboard_info: (keyboard || huntsman).then_some([1, 0x00]),
             endpoint: def.usb[0].clone(),
             sent: vec![],
             fail: None,
+            #[cfg(test)]
+            write_fail: None,
+            #[cfg(test)]
+            once_writes: 0,
+            #[cfg(test)]
+            fail_next_get_after_writes: None,
         };
         if keyboard {
             // Fn layer as the real keyboard reported it (Fn+P before uncoil wrote it: an empty key code)
@@ -259,6 +325,26 @@ impl FakeDevice {
     /// Make `class`/`id` answer `fail` from now on.
     pub fn fail_on(&mut self, class: u8, id: u8) {
         self.fail = Some((class, id));
+    }
+
+    #[cfg(test)]
+    pub fn set_regions(&mut self, regions: Vec<u8>) {
+        self.regions = regions;
+    }
+
+    #[cfg(test)]
+    pub fn set_actuation(&mut self, profile: u8, key: u8, threshold: ActuationThreshold) {
+        self.actuation.insert((profile, key), threshold);
+    }
+
+    #[cfg(test)]
+    pub fn fail_write_after(&mut self, ok_writes: usize, kind: FakeWriteFail) {
+        self.write_fail = Some((ok_writes, kind));
+    }
+
+    #[cfg(test)]
+    pub fn fail_read_after_writes(&mut self, writes: usize) {
+        self.fail_next_get_after_writes = Some(writes);
     }
 
     #[cfg(test)]
@@ -417,10 +503,58 @@ impl FakeDevice {
                 self.keys.insert((p, key, layer), (f, r.args[5..5 + len].to_vec()));
                 (Status::Ok, r.args.clone())
             }
-            (0x05, 0x8A) => (Status::Ok, vec![5]),
-            (0x05, 0x80) => (Status::Ok, vec![1]),
-            (0x05, 0x81) => (Status::Ok, vec![1, 1]),
-            (0x05, 0x84) => (Status::Ok, vec![1]),
+            (0x02, actuation::GET_V3) if !self.actuation.is_empty() => {
+                #[cfg(test)]
+                if self.fail_next_get_after_writes.is_some_and(|w| self.once_writes >= w) {
+                    return (Status::Fail, vec![]);
+                }
+                if r.args.len() < 7 || (r.args.len() - 2) % 5 != 0 || r.args[0] != actuation::MODE_ACTUATION {
+                    return (Status::Fail, vec![]);
+                }
+                let p = r.args[1];
+                let count = (r.args.len() - 2) / 5;
+                let mut out = vec![actuation::MODE_ACTUATION, p];
+                for i in 0..count {
+                    let key = r.args[2 + 5 * i];
+                    let Some(th) = self.actuation.get(&(p, key)) else {
+                        return (Status::Fail, vec![]);
+                    };
+                    let [rh, rl] = th.release_raw.to_be_bytes();
+                    let [ph, pl] = th.press_raw.to_be_bytes();
+                    out.extend_from_slice(&[key, rh, rl, ph, pl]);
+                }
+                (Status::Ok, out)
+            }
+            (0x02, actuation::SET_V3) if !self.actuation.is_empty() => {
+                if r.args.len() < 7 || (r.args.len() - 2) % 5 != 0 || r.args[0] != actuation::MODE_ACTUATION {
+                    return (Status::Fail, vec![]);
+                }
+                let p = r.args[1];
+                let count = (r.args.len() - 2) / 5;
+                let mut updates = Vec::with_capacity(count);
+                for i in 0..count {
+                    let off = 2 + 5 * i;
+                    let key = r.args[off];
+                    let release_raw = u16::from_be_bytes([r.args[off + 1], r.args[off + 2]]);
+                    let press_raw = u16::from_be_bytes([r.args[off + 3], r.args[off + 4]]);
+                    if !self.actuation.contains_key(&(p, key)) || release_raw == 0 || release_raw >= press_raw {
+                        return (Status::Fail, vec![]);
+                    }
+                    updates.push(((p, key), ActuationThreshold { release_raw, press_raw }));
+                }
+                for (k, v) in updates {
+                    self.actuation.insert(k, v);
+                }
+                (Status::Ok, r.args.clone())
+            }
+            (0x05, 0x8A) => (Status::Ok, vec![self.profile_max]),
+            (0x05, 0x80) => (Status::Ok, vec![self.profile_ids.len() as u8]),
+            (0x05, 0x81) => {
+                let mut v = vec![self.profile_ids.len() as u8];
+                v.extend_from_slice(&self.profile_ids);
+                (Status::Ok, v)
+            }
+            (0x05, 0x84) => (Status::Ok, vec![self.active_profile]),
             (0x17, 0x80) if self.echo_layer => (Status::Ok, vec![a(0), self.dial_mode, 0, 0]),
             (0x17, 0x00) if self.echo_layer => {
                 self.dial_mode = a(1);
@@ -454,5 +588,36 @@ impl Transport for FakeDevice {
         let mut raw = [0u8; MAX_ARGS];
         raw[..args.len()].copy_from_slice(&args);
         Ok(Reply { status, transaction_id: tid, size: args.len() as u8, class: r.class, id: r.id, raw })
+    }
+
+    fn query_once(&mut self, r: &Report) -> Result<Reply, QueryOnceError> {
+        #[cfg(test)]
+        if (r.class, r.id) == (actuation::CLASS, actuation::SET_V3) {
+            let idx = self.once_writes;
+            if let Some((at, kind)) = self.write_fail {
+                if idx == at {
+                    match kind {
+                        FakeWriteFail::BeforeSend => {
+                            return Err(QueryOnceError::BeforeSend(anyhow::anyhow!("simulated lock busy")));
+                        }
+                        FakeWriteFail::AfterSend => {
+                            self.once_writes += 1;
+                            let tid = self.endpoint.tid_for(r);
+                            self.sent.push((r.class, r.id, r.args.clone(), tid));
+                            let _ = self.answer(r); // may have applied before failing ACK read
+                            return Err(QueryOnceError::AfterSend(anyhow::anyhow!("simulated ACK read timeout")));
+                        }
+                        FakeWriteFail::CorruptEcho => {
+                            self.once_writes += 1;
+                            let mut rep = self.query(r).map_err(QueryOnceError::AfterSend)?;
+                            rep.raw[rep.size.saturating_sub(1) as usize] ^= 0xFF;
+                            return Ok(rep);
+                        }
+                    }
+                }
+            }
+            self.once_writes += 1;
+        }
+        self.query(r).map_err(QueryOnceError::AfterSend)
     }
 }

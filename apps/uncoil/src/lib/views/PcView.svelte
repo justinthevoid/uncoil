@@ -14,7 +14,7 @@
 	import OptionList from '#lib/components/OptionList.svelte';
 	import type { Config, OpenRgbLive } from '#lib/types.ts';
 
-	let { config }: { config: Config } = $props();
+	let { config, onopensettings }: { config: Config; onopensettings?: () => void } = $props();
 	const preview = createPreview(() => config);
 	onMount(() => preview.start());
 
@@ -81,7 +81,7 @@
 	});
 </script>
 
-<Workspace title={pageTitle('pc')} subtitle="The lighting inside your PC that uncoil drives through OpenRGB, lit with the desk's effect. Where each part sits is a guess from its name." panelLabel="PC part">
+<Workspace title={pageTitle('pc')} scope="computer" subtitle="The lighting inside your PC that uncoil drives through OpenRGB, lit with the desk's effect. Where each part sits is a guess from its name." panelLabel="PC part">
 	{#snippet tools()}
 		<button class="btn-quiet" type="button" aria-pressed={preview.state.paused} onclick={() => (preview.state.paused = !preview.state.paused)}>
 			{#if preview.state.paused}<Play size={14} />Play preview{:else}<Pause size={14} />Pause preview{/if}
@@ -100,7 +100,10 @@
 	{:else}
 		<div class="empty">
 			<h2 class="section-title">No PC lighting yet</h2>
-			<p>uncoil lights your motherboard, memory, graphics card and fans through OpenRGB. Turn on live OpenRGB in Display &amp; RGB, and the parts OpenRGB finds show up here, in place, lit with the desk's effect.</p>
+			<p>uncoil lights your motherboard, memory, graphics card and fans through OpenRGB. Turn on live OpenRGB in Lighting &amp; OpenRGB, and the parts OpenRGB finds show up here, in place, lit with the desk's effect.</p>
+			{#if onopensettings}
+				<div><button type="button" class="btn-quiet" onclick={onopensettings}>Open Lighting &amp; OpenRGB settings</button></div>
+			{/if}
 		</div>
 	{/if}
 
@@ -114,7 +117,7 @@
 						<li><span>{p.zone}</span><span class="n">{p.leds.length}</span></li>
 					{/each}
 				</ul>
-				<p class="note">Give it its own effect on Lighting: choose the PC there, or pick its lights on the desk.</p>
+				<p class="note">Give it its own effect on Lighting by choosing PC there.</p>
 				<div class="who">
 					<h3 class="section-title">Who lights it</h3>
 					<OptionList label="Who lights it" options={whoOptions} value={chosenWho} onchange={(v) => choose(chosen.name, v)} />

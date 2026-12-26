@@ -12,14 +12,14 @@ import { readFileSync } from 'node:fs';
 const fx = JSON.parse(readFileSync(new URL('../src/lib/mock/fixtures.json', import.meta.url), 'utf8'));
 const { frameWith } = await import('../src/lib/effect.ts');
 const { EFFECTS } = await import('../src/lib/effects.ts');
-const { KEY_GROUPS } = await import('../src/lib/keys.ts');
+const { CODE_TO_USAGE, KEY_GROUPS } = await import('../src/lib/keys.ts');
 const { defaultConfig } = await import('../src/lib/mock/config.ts');
 const { PROGRAMS } = await import('../src/lib/mock/programs.ts');
 
 const problems = [];
 
 // effect.ts: colours within one step per channel
-const inputs = { presses: fx.inputs.presses, audio: fx.inputs.audio, bounds: fx.inputs.bounds, keyboardCenter: fx.inputs.keyboard_center };
+const inputs = { presses: fx.inputs.presses, audio: fx.inputs.audio, bounds: fx.inputs.bounds, deviceBounds: fx.inputs.device_bounds, keyboardCenter: fx.inputs.keyboard_center };
 let samples = 0;
 for (const s of fx.samples) {
 	fx.times.forEach((t, i) => {
@@ -44,9 +44,12 @@ for (const [kind, engine] of Object.entries(fx.effect_defaults)) {
 }
 for (const e of EFFECTS) if (!(e.kind in fx.effect_defaults)) problems.push(`effects.ts: ${e.kind} is not an engine effect`);
 
-// keys.ts: every key the picker offers parses in the engine
+// keys.ts: every key the picker offers and every capture usage mapping parses in the engine
 const known = new Set(fx.usage_names);
 for (const g of KEY_GROUPS) for (const k of g.keys) if (!known.has(k)) problems.push(`keys.ts: ${g.label} offers ${k}, which the engine does not know`);
+for (const [code, usage] of Object.entries(CODE_TO_USAGE)) {
+	if (!known.has(usage)) problems.push(`keys.ts: CODE_TO_USAGE.${code} maps to ${usage}, which the engine does not know`);
+}
 
 // mock config: Config::default(), numbers compared as the engine's f32
 const same = (a, b) =>

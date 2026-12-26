@@ -1,13 +1,13 @@
 # uncoil
 
-**A small, open-source lighting daemon for Razer peripherals on Windows. It does the part of Synapse you
-actually use, in one 1.4 MB process.**
+**A small, open-source lighting daemon for Razer peripherals on Windows and macOS. It does the part of
+Synapse you actually use, in one 1.4 MB process.**
 
 Website and docs: [uncoil.justinthevoid.com](https://uncoil.justinthevoid.com)
 
 [![CI](https://github.com/justinthevoid/uncoil/actions/workflows/ci.yml/badge.svg)](https://github.com/justinthevoid/uncoil/actions/workflows/ci.yml)
 [![License: GPL-3.0-or-later](https://img.shields.io/badge/license-GPL--3.0--or--later-f2f2f2?style=flat-square&labelColor=0b0b0b)](LICENSE)
-[![Platform: Windows 10 | 11](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-f2f2f2?style=flat-square&labelColor=0b0b0b)](#install)
+[![Platform: Windows 10 | 11 | macOS](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011%20%7C%20macOS-f2f2f2?style=flat-square&labelColor=0b0b0b)](#install)
 [![Status: pre-release](https://img.shields.io/badge/status-pre--release-d22?style=flat-square&labelColor=0b0b0b)](CHANGELOG.md)
 
 ---
@@ -29,10 +29,10 @@ machine, not a benchmark; yours will differ. The daemon reports its own memory, 
 and size in `status.json`, so you can check yours.</sub>
 
 No services, no account, no telemetry; the daemon makes no network connections. The one exception is the
-optional live OpenRGB mode, where it talks to OpenRGB on `127.0.0.1`, on this PC only. The optional desktop
-app and the `uncoil` command line talk to the daemon over a local named pipe that only your user account can
-open. The app is opened when you want to change something and closed again (or kept in the tray, if you
-like). The daemon does the work.
+optional live OpenRGB mode, where it talks to OpenRGB on `127.0.0.1`, on this computer only. The optional
+desktop app and the `uncoil` command line talk to the daemon over a local named pipe on Windows (or a
+user-only Unix domain socket on macOS) that only your user account can open. The app is opened when you want
+to change something and closed again (or kept in the tray / menu bar, if you like). The daemon does the work.
 
 ## What it does
 
@@ -63,8 +63,8 @@ like). The daemon does the work.
   version, and a keyboard's layout and colour, can be read too.
 - **Colour tuned for LEDs.** Uses FastLED's rainbow hue map, so no colour band looks wider or brighter than
   the rest.
-- **Behaves like Synapse where it matters.** Lighting fades out when Windows turns the display off, dims with
-  it, and comes back on wake. Unplugged devices are picked up again within seconds.
+- **Behaves like Synapse where it matters.** Lighting fades out when Windows or macOS turns the display
+  off, dims with it on Windows, and comes back on wake. Unplugged devices are picked up again within seconds.
 - **Leaves the firmware in charge.** Devices are kept in normal mode, so Fn keys, media keys and the volume
   dial work even when uncoil isn't running.
 - **A command line,** `uncoil`, for status, devices, key maps (with TOML backups), the dial, the screen,
@@ -186,6 +186,8 @@ Anything uncoil wrote into a device's own memory (key maps, a saved firmware eff
 
 ### Files
 
+#### Windows
+
 | Path | What |
 |---|---|
 | `%APPDATA%\uncoil\config.json` | settings; edited by the app, hot-reloaded by the daemon |
@@ -197,11 +199,67 @@ Anything uncoil wrote into a device's own memory (key maps, a saved firmware eff
 | `%ProgramFiles%\uncoil\uncoild.exe` | the installed daemon (and `install.log`, what the last install did) |
 | `%ProgramData%\uncoil\openrgb` | OpenRGB's settings (`OpenRGB.json`) for the hand-off or the live server, administrators only (`-OpenRgb` or `-Elevated` installs) |
 
+#### macOS
+
+macOS support builds from source today. The daemon is wrapped in a tiny helper app bundle (`uncoild.app`)
+so macOS can track its privacy permissions by bundle identifier. Audio meter requires **macOS 14.2 or later**
+(Core Audio Process Taps); lighting, device settings, display-sleep watching and reactive/ripple work on
+macOS 11+.
+
+```bash
+# build the daemon and CLI
+cargo build --release -p uncoild -p uncoil-cli
+
+# optional, once: create a local code-signing identity so TCC permissions survive rebuilds
+scripts/setup-macos-signing.sh
+
+# install and start the LaunchAgent (wraps uncoild in uncoild.app and links ~/.local/bin/uncoil{,d})
+scripts/install-launchagent.sh
+
+# build the desktop app bundle (uncoil.app)
+cd apps/uncoil && bun install --frozen-lockfile && bun run tauri:build:macos
+```
+
+Ensure `~/.local/bin` is on your `PATH` to run `uncoil` directly. Without `setup-macos-signing.sh`,
+`uncoild.app` is signed ad-hoc and macOS resets its privacy grants after each rebuild.
+
+To remove the LaunchAgent, helper bundle and symlinks:
+
+```bash
+scripts/uninstall-launchagent.sh
+rm -rf "$HOME/Library/Application Support/uncoil"   # optional clean slate: config, status, logs, journal
+```
+
+**macOS privacy permissions** (System Settings → Privacy & Security; restart the engine after changing):
+
+- **Input Monitoring** for `uncoild`: needed only for `reactive` and `ripple`. `uncoild` does not prompt on
+  its own and never seizes devices; it only maps key codes to desk positions in memory.
+- **System Audio Recording Only** for `uncoild` (macOS 14.2+): needed only for `audio_meter`. Computes a
+  scalar peak in the real-time callback and discards samples immediately; nothing is retained, stored or sent.
+
+| Path | What |
+|---|---|
+| `~/Library/Application Support/uncoil/config.json` | settings; edited by the app, hot-reloaded by the daemon |
+| `~/Library/Application Support/uncoil/devices/*.toml` | extra or overriding device definitions, read at start |
+| `~/Library/Application Support/uncoil/app.json` | the desktop app's own preferences (menu bar icon, start at login, battery notifications) |
+| `~/Library/Application Support/uncoil/status.json` | live device and engine status |
+| `~/Library/Application Support/uncoil/uncoild.log` | daemon log, trimmed at 256 KB |
+| `~/Library/Application Support/uncoil/onboard-writes.jsonl` | onboard-write journal |
+| `~/Library/Application Support/uncoil/uncoil.sock` | Unix domain socket (falls back to `/tmp/uncoil-<uid>/uncoil.sock` if the path exceeds 95 bytes) |
+| `~/Library/Application Support/uncoil/uncoild.app` | signed helper bundle launched by `launchd` (`launchd.out.log` / `launchd.err.log` beside it) |
+| `~/Library/LaunchAgents/io.github.justinthevoid.uncoil.daemon.plist` | LaunchAgent registration |
+| `~/.local/bin/uncoil`, `~/.local/bin/uncoild` | CLI binary and symlink to the daemon inside `uncoild.app` |
+
 ## Build from source
 
-Requirements: Windows 10/11 x64, [Rust](https://rustup.rs) stable (1.85 or newer, MSVC toolchain with the
-Visual Studio C++ build tools). For the desktop app also Node.js 22, [Bun](https://bun.sh) and the
-WebView2 runtime (already on Windows 11); see the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/).
+Requirements:
+- **Windows:** Windows 10/11 x64, [Rust](https://rustup.rs) stable (1.85 or newer, MSVC toolchain with the
+  Visual Studio C++ build tools), Node.js 22, [Bun](https://bun.sh) and the WebView2 runtime (already on
+  Windows 11).
+- **macOS:** macOS 11+ (14.2+ for Audio meter), Xcode Command Line Tools (`xcode-select --install`, for
+  `clang`), [Rust](https://rustup.rs) stable (1.85 or newer), Node.js 22 and [Bun](https://bun.sh).
+
+See the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/).
 
 ```powershell
 git clone https://github.com/justinthevoid/uncoil

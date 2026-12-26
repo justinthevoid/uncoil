@@ -31,7 +31,7 @@ EXPERIMENTAL = ROOT / "devices/experimental"
 KEYIDS = ROOT / "docs/blackwidow-keyids.json"
 
 KINDS = {"keyboard", "mouse", "mousemat", "headset", "other"}
-FEATURES = {"lighting", "hw_effects", "keymap", "profiles", "dial", "oled", "dpi", "poll_rate", "power", "scroll"}
+FEATURES = {"lighting", "hw_effects", "keymap", "profiles", "dial", "oled", "dpi", "poll_rate", "power", "scroll", "actuation"}
 CONNECTIONS = {"wired", "dongle", "bluetooth"}
 TXN = {0x1F, 0x3F, 0x9F, 0xFF}
 GROUPS = {"frame", "effect", "keymap", "profile", "dpi", "poll", "power", "low_battery", "scroll", "device"}
@@ -103,6 +103,9 @@ def check(path: Path, d: dict, experimental: bool, keyids: dict, err) -> None:
                 e(f"{tag}: alt_usages entries are [page, usage] pairs")
             elif tuple(pair) == (u.get("usage_page"), u.get("usage")):
                 e(f"{tag}: alt_usages repeats the main usage")
+        if "report_id" in u:
+            if isinstance(u["report_id"], bool) or not (isinstance(u["report_id"], int) and 0 <= u["report_id"] <= 0xFF):
+                e(f"{tag}: report_id out of range")
         if "reply_wait_us" in u:
             if not (isinstance(u["reply_wait_us"], int) and 0 < u["reply_wait_us"] <= 100_000):
                 e(f"{tag}: reply_wait_us out of range")
@@ -124,6 +127,7 @@ def check(path: Path, d: dict, experimental: bool, keyids: dict, err) -> None:
         "power": "power",
         "keymap": "keymap",
         "scroll": "scroll",
+        "actuation": "actuation",
     }
     for f, sec in need.items():
         if f in feats and sec not in d:
@@ -163,8 +167,11 @@ def check(path: Path, d: dict, experimental: bool, keyids: dict, err) -> None:
             e("[power] with nothing in it")
     if "scroll" in d:
         p = d["scroll"]
-        if set(p) - {"mode", "acceleration", "smart_reel"}:
-            e(f"[scroll]: unknown keys {sorted(set(p) - {'mode', 'acceleration', 'smart_reel'})}")
+        allowed = {"mode", "acceleration", "smart_reel", "v2_mode"}
+        if set(p) - allowed:
+            e(f"[scroll]: unknown keys {sorted(set(p) - allowed)}")
+        if "v2_mode" in p and not isinstance(p["v2_mode"], bool):
+            e("[scroll]: v2_mode must be a boolean")
         if not any(p.get(k) for k in ("mode", "acceleration", "smart_reel")):
             e("[scroll] with nothing in it")
 
@@ -249,6 +256,65 @@ def check(path: Path, d: dict, experimental: bool, keyids: dict, err) -> None:
                 e(f"experimental mice list only the common buttons, got {sorted(set(ids) - MOUSE_BUTTONS)}")
             if not MOUSE_CHECK_BUTTONS <= set(ids):
                 e("keymap lacks buttons 1 / 2, which the read-only check reads")
+
+    # ---- actuation
+    if "actuation" in d:
+        act = d["actuation"]
+        allowed = {"max_tenths", "default_tenths", "release_delta", "extra_keys", "exclude_keys", "multi_profile_verified"}
+        if set(act) - allowed:
+            e(f"[actuation]: unknown keys {sorted(set(act) - allowed)}")
+        max_t = act.get("max_tenths")
+        def_t = act.get("default_tenths")
+        if isinstance(max_t, bool) or not isinstance(max_t, int) or not 1 <= max_t <= 40:
+            e(f"[actuation]: max_tenths {max_t!r} must be 1..40")
+        elif isinstance(def_t, bool) or not isinstance(def_t, int) or not 1 <= def_t <= max_t:
+            e(f"[actuation]: default_tenths {def_t!r} must be 1..{max_t}")
+        delta = act.get("release_delta", 256)
+        if isinstance(delta, bool) or not isinstance(delta, int) or not 1 <= delta < 1638:
+            e(f"[actuation]: release_delta {delta!r} must be 1..1637")
+        if "multi_profile_verified" in act and not isinstance(act["multi_profile_verified"], bool):
+            e("[actuation]: multi_profile_verified must be a boolean")
+        excludes: list[int] = []
+        for x in act.get("exclude_keys", []):
+            if isinstance(x, bool) or not isinstance(x, int) or not 1 <= x <= 254:
+                e(f"[actuation]: invalid exclude_keys id {x!r}")
+            elif x in excludes:
+                e(f"[actuation]: exclude_keys lists id {x} twice")
+            else:
+                excludes.append(x)
+        extras = act.get("extra_keys", [])
+        for k in extras:
+            kid = k.get("id")
+            if isinstance(kid, bool) or not isinstance(kid, int) or not 1 <= kid <= 254:
+                e(f"[actuation]: invalid extra_keys id {kid!r}")
+            elif kid in excludes:
+                e(f"[actuation]: extra_keys id {kid} is also in exclude_keys")
+            if k.get("led") and k["led"] not in names:
+                e(f"[actuation]: extra key {k.get('name')!r}: led {k['led']!r} is not in the matrix")
+        norm = lambda s: re.sub(r"[_ -]+", "", s).upper()
+        roster = [k for k in (d.get("keymap") or {}).get("keys", []) if k.get("id") not in excludes] + extras
+        if not roster:
+            e("[actuation]: no actuation keys configured")
+        seen_ids: set[int] = set()
+        seen_names: set[str] = set()
+        seen_leds: set[str] = set()
+        for k in roster:
+            kid = k.get("id")
+            if isinstance(kid, int) and not isinstance(kid, bool):
+                if kid in seen_ids:
+                    e(f"[actuation]: key id {kid} listed twice")
+                seen_ids.add(kid)
+            nm = norm(str(k.get("name", "")))
+            if nm in seen_names:
+                e(f"[actuation]: duplicate key name {k.get('name')!r}")
+            seen_names.add(nm)
+            if k.get("led"):
+                ld = norm(str(k["led"]))
+                if ld in seen_leds:
+                    e(f"[actuation]: duplicate LED name {k['led']!r}")
+                seen_leds.add(ld)
+        if experimental and d["kind"] == "keyboard" and not KEYBOARD_CHECK_KEYS <= seen_ids:
+            e("[actuation]: lacks P / A / Esc, which the read-only check reads")
 
 
 def main() -> int:

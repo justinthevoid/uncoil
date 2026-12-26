@@ -12,9 +12,11 @@ Scope: the Tauri desktop app. Mode: **Operate**. The site and docs share palette
 Audience and job: Razer owners on Windows, enthusiasts first, opening the app occasionally to set the desk
 effect, remap a key, change the dial or screen, check devices are connected, and close it again. Proof on
 hand: measured engine footprint; live device state; real effect colours; real Fn-layer data.
-Constraints: device-first layout (Wooting / G Hub) with Linear/Raycast cleanliness; light and dark follow
-Windows; no wide display face; no red accent; default window sized to the monitor (1440x900 on a 1440p
-screen, min 1024x680); standard controls; readable state without colour; reduced motion.
+Constraints: device-first layout (Wooting / G Hub) with Linear/Raycast cleanliness; System / Light / Dark
+appearance override (defaulting to System); no wide display face; no red accent; default window sized to
+the monitor (1280x800+ on 1080p, 1440x900 on 1440p, min 1024x680); standard controls; neutral change
+marker decoupled from category gels; compact switch-travel diagram on Actuation; collapsed Technical
+details disclosure on Device info; readable state without colour; reduced motion.
 
 ## History
 

@@ -326,6 +326,44 @@ On the keyboard `05/82`, `05/83`, `05/85`–`05/87` and `05/89` answer unsupport
 Switching profiles was not seen in Synapse's logs or OpenSynapse; by convention it would be `05/04 [id]`,
 which uncoil does not send.
 
+## Actuation point (Analog Optical Gen-2)
+
+Verified on the **Razer Huntsman V3 Pro Low-profile Tenkeyless 8KHz** (`1532:02E6`, firmware `1.01`,
+interface 3, usage `0x0C`/`0x01`, `tid = 0x1F`, 2026-12-25):
+
+| class/id | name | args → reply | status |
+|---|---|---|---|
+| `02/99` | get actuation thresholds | `[0x00, profile, {fwID, 0, 0, 0, 0} × k]` (`size = 2 + 5k`, max `k = 15`) → `[0x00, profile, {fwID, release_hi, release_lo, press_hi, press_lo} × k]` | verified |
+| `02/19` | set actuation thresholds | `[0x00, profile, {fwID, release_hi, release_lo, press_hi, press_lo} × k]` → echoes the exact payload with `Status::Ok` | verified |
+
+- **5-byte stride is mandatory on `02/99` as well as `02/19`.** Packed `[0x00, profile, fwID_0, fwID_1, …]`
+  and `size = 0x50` both fail; firmware indexes each key id at offset `2 + 5 * i`.
+- **Field order & scale:** First `u16 BE` is `release_raw`, second `u16 BE` is `press_raw` (`0 < release_raw < press_raw`),
+  scaled at **`1638` (`0x0666`) raw units per `0.1 mm`**. On the low-profile `0x02E6` (`2.8 mm` rated travel),
+  `1.2 mm` is `19656` (`0x4CC8`) with factory release `18018` (`0x4662`, gap `1638`).
+- **Working ceiling on `0x02E6` fw `1.01`:** Live typing tests on Profile 2 confirmed `0.1–2.7 mm` work
+  reliably across keycap sizes from `1.0u` to `6.25u`:
+  - `CLOSE_SQUARE_BRACKET` (`28`, `1.0u`): `0.4 mm` (`4914, 6552`), `1.5 mm` (`22932, 24570`), `2.0 mm`
+    (`31122, 32760`), `2.5 mm` (`39312, 40950`), and `2.7 mm` (`42588, 44226`) register normally with
+    increasing travel depth.
+  - Representative multi-size batch (`K` `1.0u`, `RIGHT_ALT` `1.25u`, `BACKSLASH` `1.5u`, `RIGHT_SHIFT`
+    `2.75u` stabilized, `SPACEBAR` `6.25u` stabilized): all 5 trigger and release cleanly at **`0.1 mm`**
+    (`1382, 1638`, `delta = 256`, no chatter/sticking/phantom presses) and register cleanly at **`2.7 mm`**
+    (`42588, 44226`, including off-center stabilized presses).
+  - At **`2.8 mm` (`44226, 45864`)**, the threshold equals rated full travel and keys never register even
+    bottomed out (though the onboard right-side LED depth bar still reacts). Writes therefore cap at
+    **`2.7 mm`** (`max_tenths = 27`), while read-only checks accept any valid protocol value (`0.1–4.0 mm`,
+    `1638..=65520`) so a board holding `2.8 mm` remains readable and recoverable.
+- **0.1 mm floor:** Writing `release_raw = 1382, press_raw = 1638` (`delta = 256`) succeeded and read back
+  verbatim.
+- **Profiles & RAM:** `0x02E6` reports `05/8A = 6`, `05/81 = [1, 2, 3, 4, 5, 6]`, `05/84 = 3` (active).
+  Writing active profile `3` automatically updated RAM `profile 0`; writing inactive profile `1` left
+  profile `3`, RAM `profile 0`, and `05/84` untouched. All side features (`02/8D`, `02/9A` Rapid Trigger,
+  `02/A0` Continuous RT, `02/A1` Snap Tap) stayed byte-identical across single-key (`14.6–15.3 ms`) and
+  15-key (`24.5–24.7 ms`) writes.
+- **Key roster:** All 82 `[keymap]` keys (including `APPLICATION 129`) plus `LEFT_GUI 127` (`83` keys) read
+  and write cleanly. `RIGHT_FN 59` also responds on `02/99` but stays excluded from user-editable keys.
+
 ## Command dial (BlackWidow V4 Pro 75%)
 
 `17/00 Set OLED Command dial active mode [profile, mode, display_order, enabled_functions]` (logged:

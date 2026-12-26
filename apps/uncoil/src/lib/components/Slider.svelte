@@ -107,22 +107,65 @@
 		border-radius: 50%;
 		background: var(--color-ink);
 		box-shadow:
-			0 0 0 3px var(--color-ground),
-			0 1px 3px 3px rgb(0 0 0 / 0.4);
-		transition: transform var(--t-fast) var(--ease);
+			0 0 0 2px var(--slider-ring, var(--color-ground)),
+			0 1px 2px rgb(0 0 0 / 0.22);
+		transition:
+			transform var(--t-fast) var(--ease),
+			box-shadow var(--t-fast) var(--ease);
 	}
-	input[type='range']:hover::-webkit-slider-thumb {
-		transform: scale(1.1);
+	input[type='range']:hover:not(:disabled)::-webkit-slider-thumb {
+		transform: scale(1.08);
+		box-shadow:
+			0 0 0 2px var(--slider-ring, var(--color-ground)),
+			0 0 0 3px var(--color-seam-2);
 	}
-	input[type='range']:active::-webkit-slider-thumb {
-		transform: scale(1.2);
+	input[type='range']:active:not(:disabled)::-webkit-slider-thumb {
+		transform: scale(1.15);
+		box-shadow:
+			0 0 0 2px var(--slider-ring, var(--color-ground)),
+			0 0 0 3px var(--color-ink-2);
 	}
 	input[type='range']:focus-visible {
 		outline: none;
 	}
 	input[type='range']:focus-visible::-webkit-slider-thumb {
 		box-shadow:
-			0 0 0 3px var(--color-ground),
-			0 0 0 5px var(--color-ink);
+			0 0 0 2px var(--slider-ring, var(--color-ground)),
+			0 0 0 4px var(--color-select);
+	}
+	input[type='range']::-moz-range-track {
+		height: 4px;
+		border-radius: 2px;
+		background: linear-gradient(to right, var(--color-ink) 0 var(--p), var(--color-surface-3) var(--p) 100%);
+	}
+	input[type='range']::-moz-range-thumb {
+		width: 16px;
+		height: 16px;
+		border: 0;
+		border-radius: 50%;
+		background: var(--color-ink);
+		box-shadow:
+			0 0 0 2px var(--slider-ring, var(--color-ground)),
+			0 1px 2px rgb(0 0 0 / 0.22);
+		transition:
+			transform var(--t-fast) var(--ease),
+			box-shadow var(--t-fast) var(--ease);
+	}
+	input[type='range']:hover:not(:disabled)::-moz-range-thumb {
+		transform: scale(1.08);
+		box-shadow:
+			0 0 0 2px var(--slider-ring, var(--color-ground)),
+			0 0 0 3px var(--color-seam-2);
+	}
+	input[type='range']:active:not(:disabled)::-moz-range-thumb {
+		transform: scale(1.15);
+		box-shadow:
+			0 0 0 2px var(--slider-ring, var(--color-ground)),
+			0 0 0 3px var(--color-ink-2);
+	}
+	input[type='range']:focus-visible::-moz-range-thumb {
+		box-shadow:
+			0 0 0 2px var(--slider-ring, var(--color-ground)),
+			0 0 0 4px var(--color-select);
 	}
 </style>

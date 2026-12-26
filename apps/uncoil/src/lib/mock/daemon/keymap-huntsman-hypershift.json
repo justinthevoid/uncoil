@@ -1,0 +1,740 @@
+[
+  {
+    "description": "Escape",
+    "function": "key ESCAPE",
+    "has_original": false,
+    "key": 110,
+    "layer": "hypershift",
+    "name": "ESC",
+    "profile": 1
+  },
+  {
+    "description": "F1",
+    "function": "key F1",
+    "has_original": false,
+    "key": 112,
+    "layer": "hypershift",
+    "name": "F1",
+    "profile": 1
+  },
+  {
+    "description": "F2",
+    "function": "key F2",
+    "has_original": false,
+    "key": 113,
+    "layer": "hypershift",
+    "name": "F2",
+    "profile": 1
+  },
+  {
+    "description": "F3",
+    "function": "key F3",
+    "has_original": false,
+    "key": 114,
+    "layer": "hypershift",
+    "name": "F3",
+    "profile": 1
+  },
+  {
+    "description": "F4",
+    "function": "key F4",
+    "has_original": false,
+    "key": 115,
+    "layer": "hypershift",
+    "name": "F4",
+    "profile": 1
+  },
+  {
+    "description": "F5",
+    "function": "key F5",
+    "has_original": false,
+    "key": 116,
+    "layer": "hypershift",
+    "name": "F5",
+    "profile": 1
+  },
+  {
+    "description": "F6",
+    "function": "key F6",
+    "has_original": false,
+    "key": 117,
+    "layer": "hypershift",
+    "name": "F6",
+    "profile": 1
+  },
+  {
+    "description": "F7",
+    "function": "key F7",
+    "has_original": false,
+    "key": 118,
+    "layer": "hypershift",
+    "name": "F7",
+    "profile": 1
+  },
+  {
+    "description": "F8",
+    "function": "key F8",
+    "has_original": false,
+    "key": 119,
+    "layer": "hypershift",
+    "name": "F8",
+    "profile": 1
+  },
+  {
+    "description": "F9",
+    "function": "key F9",
+    "has_original": false,
+    "key": 120,
+    "layer": "hypershift",
+    "name": "F9",
+    "profile": 1
+  },
+  {
+    "description": "F10",
+    "function": "key F10",
+    "has_original": false,
+    "key": 121,
+    "layer": "hypershift",
+    "name": "F10",
+    "profile": 1
+  },
+  {
+    "description": "F11",
+    "function": "key F11",
+    "has_original": false,
+    "key": 122,
+    "layer": "hypershift",
+    "name": "F11",
+    "profile": 1
+  },
+  {
+    "description": "F12",
+    "function": "key F12",
+    "has_original": false,
+    "key": 123,
+    "layer": "hypershift",
+    "name": "F12",
+    "profile": 1
+  },
+  {
+    "description": "Grave",
+    "function": "key GRAVE",
+    "has_original": false,
+    "key": 1,
+    "layer": "hypershift",
+    "name": "TILDE",
+    "profile": 1
+  },
+  {
+    "description": "1",
+    "function": "key 1",
+    "has_original": false,
+    "key": 2,
+    "layer": "hypershift",
+    "name": "1",
+    "profile": 1
+  },
+  {
+    "description": "2",
+    "function": "key 2",
+    "has_original": false,
+    "key": 3,
+    "layer": "hypershift",
+    "name": "2",
+    "profile": 1
+  },
+  {
+    "description": "3",
+    "function": "key 3",
+    "has_original": false,
+    "key": 4,
+    "layer": "hypershift",
+    "name": "3",
+    "profile": 1
+  },
+  {
+    "description": "4",
+    "function": "key 4",
+    "has_original": false,
+    "key": 5,
+    "layer": "hypershift",
+    "name": "4",
+    "profile": 1
+  },
+  {
+    "description": "5",
+    "function": "key 5",
+    "has_original": false,
+    "key": 6,
+    "layer": "hypershift",
+    "name": "5",
+    "profile": 1
+  },
+  {
+    "description": "6",
+    "function": "key 6",
+    "has_original": false,
+    "key": 7,
+    "layer": "hypershift",
+    "name": "6",
+    "profile": 1
+  },
+  {
+    "description": "7",
+    "function": "key 7",
+    "has_original": false,
+    "key": 8,
+    "layer": "hypershift",
+    "name": "7",
+    "profile": 1
+  },
+  {
+    "description": "8",
+    "function": "key 8",
+    "has_original": false,
+    "key": 9,
+    "layer": "hypershift",
+    "name": "8",
+    "profile": 1
+  },
+  {
+    "description": "9",
+    "function": "key 9",
+    "has_original": false,
+    "key": 10,
+    "layer": "hypershift",
+    "name": "9",
+    "profile": 1
+  },
+  {
+    "description": "0",
+    "function": "key 0",
+    "has_original": false,
+    "key": 11,
+    "layer": "hypershift",
+    "name": "0",
+    "profile": 1
+  },
+  {
+    "description": "Minus",
+    "function": "key MINUS",
+    "has_original": false,
+    "key": 12,
+    "layer": "hypershift",
+    "name": "HYPEN",
+    "profile": 1
+  },
+  {
+    "description": "Equal",
+    "function": "key EQUAL",
+    "has_original": false,
+    "key": 13,
+    "layer": "hypershift",
+    "name": "EQUAL",
+    "profile": 1
+  },
+  {
+    "description": "Backspace",
+    "function": "key BACKSPACE",
+    "has_original": false,
+    "key": 15,
+    "layer": "hypershift",
+    "name": "BACKSPACE",
+    "profile": 1
+  },
+  {
+    "description": "Insert",
+    "function": "key INSERT",
+    "has_original": false,
+    "key": 75,
+    "layer": "hypershift",
+    "name": "INSERT",
+    "profile": 1
+  },
+  {
+    "description": "Home",
+    "function": "key HOME",
+    "has_original": false,
+    "key": 80,
+    "layer": "hypershift",
+    "name": "HOME",
+    "profile": 1
+  },
+  {
+    "description": "Page Up",
+    "function": "key PAGE_UP",
+    "has_original": false,
+    "key": 85,
+    "layer": "hypershift",
+    "name": "PAGE_UP",
+    "profile": 1
+  },
+  {
+    "description": "Tab",
+    "function": "key TAB",
+    "has_original": false,
+    "key": 16,
+    "layer": "hypershift",
+    "name": "TAB",
+    "profile": 1
+  },
+  {
+    "description": "Q",
+    "function": "key Q",
+    "has_original": false,
+    "key": 17,
+    "layer": "hypershift",
+    "name": "Q",
+    "profile": 1
+  },
+  {
+    "description": "W",
+    "function": "key W",
+    "has_original": false,
+    "key": 18,
+    "layer": "hypershift",
+    "name": "W",
+    "profile": 1
+  },
+  {
+    "description": "E",
+    "function": "key E",
+    "has_original": false,
+    "key": 19,
+    "layer": "hypershift",
+    "name": "E",
+    "profile": 1
+  },
+  {
+    "description": "R",
+    "function": "key R",
+    "has_original": false,
+    "key": 20,
+    "layer": "hypershift",
+    "name": "R",
+    "profile": 1
+  },
+  {
+    "description": "T",
+    "function": "key T",
+    "has_original": false,
+    "key": 21,
+    "layer": "hypershift",
+    "name": "T",
+    "profile": 1
+  },
+  {
+    "description": "Y",
+    "function": "key Y",
+    "has_original": false,
+    "key": 22,
+    "layer": "hypershift",
+    "name": "Y",
+    "profile": 1
+  },
+  {
+    "description": "U",
+    "function": "key U",
+    "has_original": false,
+    "key": 23,
+    "layer": "hypershift",
+    "name": "U",
+    "profile": 1
+  },
+  {
+    "description": "I",
+    "function": "key I",
+    "has_original": false,
+    "key": 24,
+    "layer": "hypershift",
+    "name": "I",
+    "profile": 1
+  },
+  {
+    "description": "O",
+    "function": "key O",
+    "has_original": false,
+    "key": 25,
+    "layer": "hypershift",
+    "name": "O",
+    "profile": 1
+  },
+  {
+    "description": "P",
+    "function": "key P",
+    "has_original": false,
+    "key": 26,
+    "layer": "hypershift",
+    "name": "P",
+    "profile": 1
+  },
+  {
+    "description": "Left Bracket",
+    "function": "key LEFT_BRACKET",
+    "has_original": false,
+    "key": 27,
+    "layer": "hypershift",
+    "name": "OPEN_SQUARE_BRACKET",
+    "profile": 1
+  },
+  {
+    "description": "Right Bracket",
+    "function": "key RIGHT_BRACKET",
+    "has_original": false,
+    "key": 28,
+    "layer": "hypershift",
+    "name": "CLOSE_SQUARE_BRACKET",
+    "profile": 1
+  },
+  {
+    "description": "Backslash",
+    "function": "key BACKSLASH",
+    "has_original": false,
+    "key": 29,
+    "layer": "hypershift",
+    "name": "BACKSLASH",
+    "profile": 1
+  },
+  {
+    "description": "Delete",
+    "function": "key DELETE",
+    "has_original": false,
+    "key": 76,
+    "layer": "hypershift",
+    "name": "DELETE",
+    "profile": 1
+  },
+  {
+    "description": "End",
+    "function": "key END",
+    "has_original": false,
+    "key": 81,
+    "layer": "hypershift",
+    "name": "END",
+    "profile": 1
+  },
+  {
+    "description": "Page Down",
+    "function": "key PAGE_DOWN",
+    "has_original": false,
+    "key": 86,
+    "layer": "hypershift",
+    "name": "PAGE_DOWN",
+    "profile": 1
+  },
+  {
+    "description": "Caps Lock",
+    "function": "key CAPS_LOCK",
+    "has_original": false,
+    "key": 30,
+    "layer": "hypershift",
+    "name": "CAPS_LOCK",
+    "profile": 1
+  },
+  {
+    "description": "A",
+    "function": "key A",
+    "has_original": false,
+    "key": 31,
+    "layer": "hypershift",
+    "name": "A",
+    "profile": 1
+  },
+  {
+    "description": "S",
+    "function": "key S",
+    "has_original": false,
+    "key": 32,
+    "layer": "hypershift",
+    "name": "S",
+    "profile": 1
+  },
+  {
+    "description": "D",
+    "function": "key D",
+    "has_original": false,
+    "key": 33,
+    "layer": "hypershift",
+    "name": "D",
+    "profile": 1
+  },
+  {
+    "description": "F",
+    "function": "key F",
+    "has_original": false,
+    "key": 34,
+    "layer": "hypershift",
+    "name": "F",
+    "profile": 1
+  },
+  {
+    "description": "G",
+    "function": "key G",
+    "has_original": false,
+    "key": 35,
+    "layer": "hypershift",
+    "name": "G",
+    "profile": 1
+  },
+  {
+    "description": "H",
+    "function": "key H",
+    "has_original": false,
+    "key": 36,
+    "layer": "hypershift",
+    "name": "H",
+    "profile": 1
+  },
+  {
+    "description": "J",
+    "function": "key J",
+    "has_original": false,
+    "key": 37,
+    "layer": "hypershift",
+    "name": "J",
+    "profile": 1
+  },
+  {
+    "description": "K",
+    "function": "key K",
+    "has_original": false,
+    "key": 38,
+    "layer": "hypershift",
+    "name": "K",
+    "profile": 1
+  },
+  {
+    "description": "L",
+    "function": "key L",
+    "has_original": false,
+    "key": 39,
+    "layer": "hypershift",
+    "name": "L",
+    "profile": 1
+  },
+  {
+    "description": "Semicolon",
+    "function": "key SEMICOLON",
+    "has_original": false,
+    "key": 40,
+    "layer": "hypershift",
+    "name": "SEMICOLON",
+    "profile": 1
+  },
+  {
+    "description": "Apostrophe",
+    "function": "key APOSTROPHE",
+    "has_original": false,
+    "key": 41,
+    "layer": "hypershift",
+    "name": "APOSTROPHE",
+    "profile": 1
+  },
+  {
+    "description": "Enter",
+    "function": "key ENTER",
+    "has_original": false,
+    "key": 43,
+    "layer": "hypershift",
+    "name": "ENTER",
+    "profile": 1
+  },
+  {
+    "description": "LShift",
+    "function": "key +lshift",
+    "has_original": false,
+    "key": 44,
+    "layer": "hypershift",
+    "name": "LEFT_SHIFT",
+    "profile": 1
+  },
+  {
+    "description": "Z",
+    "function": "key Z",
+    "has_original": false,
+    "key": 46,
+    "layer": "hypershift",
+    "name": "Z",
+    "profile": 1
+  },
+  {
+    "description": "X",
+    "function": "key X",
+    "has_original": false,
+    "key": 47,
+    "layer": "hypershift",
+    "name": "X",
+    "profile": 1
+  },
+  {
+    "description": "C",
+    "function": "key C",
+    "has_original": false,
+    "key": 48,
+    "layer": "hypershift",
+    "name": "C",
+    "profile": 1
+  },
+  {
+    "description": "V",
+    "function": "key V",
+    "has_original": false,
+    "key": 49,
+    "layer": "hypershift",
+    "name": "V",
+    "profile": 1
+  },
+  {
+    "description": "B",
+    "function": "key B",
+    "has_original": false,
+    "key": 50,
+    "layer": "hypershift",
+    "name": "B",
+    "profile": 1
+  },
+  {
+    "description": "N",
+    "function": "key N",
+    "has_original": false,
+    "key": 51,
+    "layer": "hypershift",
+    "name": "N",
+    "profile": 1
+  },
+  {
+    "description": "M",
+    "function": "key M",
+    "has_original": false,
+    "key": 52,
+    "layer": "hypershift",
+    "name": "M",
+    "profile": 1
+  },
+  {
+    "description": "Comma",
+    "function": "key COMMA",
+    "has_original": false,
+    "key": 53,
+    "layer": "hypershift",
+    "name": "COMMA",
+    "profile": 1
+  },
+  {
+    "description": "Period",
+    "function": "key PERIOD",
+    "has_original": false,
+    "key": 54,
+    "layer": "hypershift",
+    "name": "PERIOD",
+    "profile": 1
+  },
+  {
+    "description": "Slash",
+    "function": "key SLASH",
+    "has_original": false,
+    "key": 55,
+    "layer": "hypershift",
+    "name": "SLASH",
+    "profile": 1
+  },
+  {
+    "description": "RShift",
+    "function": "key +rshift",
+    "has_original": false,
+    "key": 57,
+    "layer": "hypershift",
+    "name": "RIGHT_SHIFT",
+    "profile": 1
+  },
+  {
+    "description": "Up",
+    "function": "key UP",
+    "has_original": false,
+    "key": 83,
+    "layer": "hypershift",
+    "name": "UP_ARROW",
+    "profile": 1
+  },
+  {
+    "description": "LCtrl",
+    "function": "key +lctrl",
+    "has_original": false,
+    "key": 58,
+    "layer": "hypershift",
+    "name": "LEFT_CTRL",
+    "profile": 1
+  },
+  {
+    "description": "LAlt",
+    "function": "key +lalt",
+    "has_original": false,
+    "key": 60,
+    "layer": "hypershift",
+    "name": "LEFT_ALT",
+    "profile": 1
+  },
+  {
+    "description": "Space",
+    "function": "key SPACE",
+    "has_original": false,
+    "key": 61,
+    "layer": "hypershift",
+    "name": "SPACEBAR",
+    "profile": 1
+  },
+  {
+    "description": "RAlt",
+    "function": "key +ralt",
+    "has_original": false,
+    "key": 62,
+    "layer": "hypershift",
+    "name": "RIGHT_ALT",
+    "profile": 1
+  },
+  {
+    "description": "Application",
+    "function": "key APPLICATION",
+    "has_original": false,
+    "key": 129,
+    "layer": "hypershift",
+    "name": "APPLICATION",
+    "profile": 1
+  },
+  {
+    "description": "RCtrl",
+    "function": "key +rctrl",
+    "has_original": false,
+    "key": 64,
+    "layer": "hypershift",
+    "name": "RIGHT_CTRL",
+    "profile": 1
+  },
+  {
+    "description": "Left",
+    "function": "key LEFT",
+    "has_original": false,
+    "key": 79,
+    "layer": "hypershift",
+    "name": "LEFT_ARROW",
+    "profile": 1
+  },
+  {
+    "description": "Down",
+    "function": "key DOWN",
+    "has_original": false,
+    "key": 84,
+    "layer": "hypershift",
+    "name": "DOWN_ARROW",
+    "profile": 1
+  },
+  {
+    "description": "Right",
+    "function": "key RIGHT",
+    "has_original": false,
+    "key": 89,
+    "layer": "hypershift",
+    "name": "RIGHT_ARROW",
+    "profile": 1
+  }
+]

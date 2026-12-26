@@ -3,7 +3,8 @@
 //! folders is compiled into the binary (see `build.rs`); extra ones can be dropped into the user's devices
 //! folder.
 
-use crate::features::keymap::KeymapDef;
+use crate::features::actuation::{ActuationDef, MAX_PROTOCOL_TENTHS, RAW_PER_TENTH};
+use crate::features::keymap::{KeyDef, KeymapDef};
 use crate::features::performance::{DpiStorage, PollKind, MAX_STAGES};
 use crate::features::Feature;
 use crate::proto::{CommandGroup, Report, WIRE_LEN};
@@ -66,7 +67,7 @@ pub struct TransactionIds {
     /// Basilisk V3 Pro, Viper V2 Pro and Cobra Pro.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub low_battery: Option<u8>,
-    /// Scroll wheel settings (`02/14`, `02/16`, `02/17` and their gets).
+    /// Scroll wheel settings (`02/14`, `02/30`, `02/16`, `02/17` and their gets).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scroll: Option<u8>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -107,6 +108,9 @@ pub struct UsbEndpoint {
     pub alt_usages: Vec<[u16; 2]>,
     /// Default transaction id for every command.
     pub transaction_id: u8,
+    /// HID feature report id byte (0 for almost all Razer devices; 0x07 on Leviathan V2 / V2 X).
+    #[serde(default, skip_serializing_if = "is_zero_u8")]
+    pub report_id: u8,
     /// Wait this long before reading a reply (wireless receivers); the transport's own pauses otherwise.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reply_wait_us: Option<u32>,
@@ -120,9 +124,10 @@ impl UsbEndpoint {
         self.transaction_ids.get(CommandGroup::of(r)).unwrap_or(self.transaction_id)
     }
 
-    /// `r` on the wire with this endpoint's transaction id for it (the CRC does not cover the id).
+    /// `r` on the wire with this endpoint's report id and transaction id (the CRC does not cover either).
     pub fn wire(&self, r: &Report) -> [u8; WIRE_LEN] {
         let mut w = r.to_wire();
+        w[0] = self.report_id;
         w[2] = self.tid_for(r);
         w
     }
@@ -155,6 +160,10 @@ pub struct Quirks {
 
 fn yes() -> bool {
     true
+}
+
+fn is_zero_u8(v: &u8) -> bool {
+    *v == 0
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -220,6 +229,9 @@ pub struct DpiDef {
     /// Most DPI stages the mouse keeps; 0 = no stages.
     #[serde(default)]
     pub stages_max: u8,
+    /// Step size between valid DPI values (defaults to 50 when omitted).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub step: Option<u16>,
 }
 
 /// `[poll_rate]`: required with the `poll_rate` feature.
@@ -239,7 +251,7 @@ pub struct PollRateDef {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ScrollDef {
-    /// Tactile / free spin (`02/14` / `02/94`).
+    /// Tactile / free spin (`02/14` / `02/94`, or `02/30` / `02/B0` when `v2_mode` is set).
     #[serde(default)]
     pub mode: bool,
     /// Scroll acceleration (`02/16` / `02/96`).
@@ -248,6 +260,9 @@ pub struct ScrollDef {
     /// Smart Reel (`02/17` / `02/97`).
     #[serde(default)]
     pub smart_reel: bool,
+    /// HyperScroll Tilt Wheel Gen-2: uses `02/30` / `02/B0` with precision tactile mode (2).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub v2_mode: bool,
 }
 
 impl ScrollDef {
@@ -316,6 +331,8 @@ pub struct DeviceDef {
     pub power: Option<PowerDef>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scroll: Option<ScrollDef>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub actuation: Option<ActuationDef>,
 }
 
 fn default_features() -> Vec<Feature> {
@@ -343,6 +360,10 @@ fn valid_id(id: &str) -> bool {
     (1..=64).contains(&b.len())
         && b[0] != b'-'
         && b.iter().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || *c == b'-')
+}
+
+fn norm_key_name(s: &str) -> String {
+    s.chars().filter(|c| !matches!(c, '_' | ' ' | '-')).flat_map(|c| c.to_uppercase()).collect()
 }
 
 /// Text from a device file that reaches the log or the GUI: no control characters, at most `max` chars.
@@ -593,7 +614,101 @@ impl DeviceDef {
             }
             _ => {}
         }
+        match &self.actuation {
+            None if self.has(Feature::Actuation) => {
+                bail!("features has \"actuation\" but there is no [actuation] section")
+            }
+            Some(a) => {
+                if a.max_tenths == 0 || a.max_tenths > MAX_PROTOCOL_TENTHS {
+                    bail!("[actuation]: max_tenths {} must be 1-{MAX_PROTOCOL_TENTHS}", a.max_tenths);
+                }
+                if a.default_tenths == 0 || a.default_tenths > a.max_tenths {
+                    bail!("[actuation]: default_tenths {} must be 1-{} (max_tenths)", a.default_tenths, a.max_tenths);
+                }
+                if a.release_delta == 0 || a.release_delta >= RAW_PER_TENTH {
+                    bail!(
+                        "[actuation]: release_delta {} must be 1-{} (below RAW_PER_TENTH)",
+                        a.release_delta,
+                        RAW_PER_TENTH - 1
+                    );
+                }
+                let mut excludes = std::collections::HashSet::new();
+                for &id in &a.exclude_keys {
+                    if id == 0 || id == 0xFF {
+                        bail!("[actuation]: exclude_keys contains invalid id {id} (0 and 255 are reserved)");
+                    }
+                    if !excludes.insert(id) {
+                        bail!("[actuation]: exclude_keys lists id {id} twice");
+                    }
+                }
+                for k in &a.extra_keys {
+                    if k.id == 0 || k.id == 0xFF {
+                        bail!("[actuation]: extra_keys contains invalid id {} (0 and 255 are reserved)", k.id);
+                    }
+                    if excludes.contains(&k.id) {
+                        bail!("[actuation]: extra_keys id {} is also in exclude_keys", k.id);
+                    }
+                    text("actuation.extra_keys: name", &k.name, MAX_SHORT)?;
+                    if let Some(led) = &k.led {
+                        text("actuation.extra_keys: led", led, MAX_SHORT)?;
+                    }
+                }
+                let roster = self.actuation_keys();
+                if roster.is_empty() {
+                    bail!("[actuation]: no actuation keys configured");
+                }
+                let mut ids = std::collections::HashSet::new();
+                let mut names = std::collections::HashSet::new();
+                let mut leds = std::collections::HashSet::new();
+                for k in &roster {
+                    if k.id == 0 || k.id == 0xFF {
+                        bail!("[actuation]: key id {} is invalid (0 and 255 are reserved)", k.id);
+                    }
+                    if !ids.insert(k.id) {
+                        bail!("[actuation]: key id {} listed twice", k.id);
+                    }
+                    let nn = norm_key_name(&k.name);
+                    if !names.insert(nn) {
+                        bail!("[actuation]: duplicate key name {:?}", k.name);
+                    }
+                    if let Some(led) = &k.led {
+                        let nl = norm_key_name(led);
+                        if !leds.insert(nl) {
+                            bail!("[actuation]: duplicate LED name {:?}", led);
+                        }
+                    }
+                }
+            }
+            None => {}
+        }
         Ok(())
+    }
+
+    /// Single verified roster of actuation-capable keys (`[keymap].keys` minus `exclude_keys`, plus `extra_keys`).
+    pub fn actuation_keys(&self) -> Vec<KeyDef> {
+        let Some(act) = &self.actuation else { return vec![] };
+        let mut out: Vec<KeyDef> = self
+            .keymap
+            .as_ref()
+            .map(|km| km.keys.iter().filter(|k| !act.exclude_keys.contains(&k.id)).cloned().collect())
+            .unwrap_or_default();
+        out.extend(act.extra_keys.iter().cloned());
+        out
+    }
+
+    /// Find an actuation key by `#id`, Synapse name (with or without `KEY_`), LED name, or bare numeric id.
+    pub fn find_actuation_key(&self, s: &str) -> Option<KeyDef> {
+        let roster = self.actuation_keys();
+        if let Some(id) = s.strip_prefix('#').and_then(crate::features::parse_u8) {
+            return roster.into_iter().find(|k| k.id == id);
+        }
+        let n = norm_key_name(s);
+        let n = n.strip_prefix("KEY").filter(|r| !r.is_empty()).unwrap_or(&n).to_string();
+        roster
+            .iter()
+            .find(|k| norm_key_name(&k.name) == n || k.led.as_deref().map(norm_key_name).as_deref() == Some(n.as_str()))
+            .cloned()
+            .or_else(|| crate::features::parse_u8(s).and_then(|id| roster.into_iter().find(|k| k.id == id)))
     }
 
     pub fn has(&self, f: Feature) -> bool {
@@ -846,13 +961,16 @@ mod tests {
     fn basilisk_performance_and_power() {
         let defs = builtin();
         let m = defs.iter().find(|d| d.id == "razer-basilisk-v3-pro").unwrap();
-        assert_eq!(m.dpi, Some(DpiDef { min: 100, max: 30000, storage: DpiStorage::Nostore, stages_max: 5 }));
+        assert_eq!(
+            m.dpi,
+            Some(DpiDef { min: 100, max: 30000, storage: DpiStorage::Nostore, stages_max: 5, step: None })
+        );
         let p = m.poll_rate.as_ref().unwrap();
         assert_eq!((p.kind, p.rates.as_slice(), p.set_twice), (PollKind::Classic, &[125, 500, 1000][..], false));
         assert_eq!(m.power, Some(PowerDef { battery: true, idle: true, low_battery: true }));
         // supported device; DPI and poll rate are confirmed on it, power and scroll still wait for a check
         assert_eq!(m.unverified, vec![Feature::Power, Feature::Scroll]);
-        assert_eq!(m.scroll, Some(ScrollDef { mode: true, acceleration: true, smart_reel: true }));
+        assert_eq!(m.scroll, Some(ScrollDef { mode: true, acceleration: true, smart_reel: true, v2_mode: false }));
         assert!(m.needs_check(Feature::Scroll) && m.needs_check(Feature::Power));
         assert!(!m.needs_check(Feature::Dpi) && !m.needs_check(Feature::PollRate));
         assert!(!m.needs_check(Feature::Keymap));
@@ -929,7 +1047,36 @@ mod tests {
         assert_eq!(e.tid_for(&crate::proto::effect_custom_frame(0)), 0x1F, "custom frame is the frame group");
         let w = e.wire(&perf::get_dpi(0x1F, DpiStorage::Nostore));
         assert_eq!(w[2], 0xFF);
+        assert_eq!(w[0], 0x00, "default report id is 0");
         assert_eq!(w[89], crate::proto::crc(&w[1..]), "the CRC does not cover the transaction id");
+        let mut e7 = e.clone();
+        e7.report_id = 0x07;
+        let w7 = e7.wire(&perf::get_dpi(0x1F, DpiStorage::Nostore));
+        assert_eq!(w7[0], 0x07);
+        assert_eq!(w7[2], 0xFF);
+        assert_eq!(w7[89], crate::proto::crc(&w7[1..]));
+    }
+
+    #[test]
+    fn report_id_and_v2_scroll_mode_parse() {
+        use crate::features::{performance as perf, scroll, scroll::Setting};
+        let plain = DeviceDef::from_toml(MINIMAL).unwrap();
+        assert_eq!(plain.usb[0].report_id, 0);
+        let with_rid = DeviceDef::from_toml(
+            &MINIMAL.replace("transaction_id = 0x1F", "transaction_id = 0x1F\n        report_id = 0x07"),
+        )
+        .unwrap();
+        assert_eq!(with_rid.usb[0].report_id, 0x07);
+        assert_eq!(with_rid.usb[0].wire(&perf::get_dpi(0x1F, DpiStorage::Nostore))[0], 0x07);
+
+        let v2_toml = MINIMAL
+            .replace("\"power\"]", "\"power\", \"scroll\"]")
+            .replace("power = 0x9F", "scroll = 0xFF")
+            .replace("[power]\n", "[scroll]\nmode = true\nv2_mode = true\n\n[power]\n");
+        let v2 = DeviceDef::from_toml(&v2_toml).unwrap();
+        assert_eq!(v2.scroll, Some(ScrollDef { mode: true, acceleration: false, smart_reel: false, v2_mode: true }));
+        assert_eq!(v2.usb[0].tid_for(&scroll::get_for(0x1F, Setting::Mode, true)), 0xFF);
+        assert_eq!(v2.usb[0].tid_for(&scroll::set_for(0x1F, Setting::Mode, 2, true)), 0xFF);
     }
 
     fn err(src: &str) -> String {
@@ -1113,5 +1260,43 @@ mod tests {
         assert_eq!(claiming, ["my-blackwidow"]);
         assert_eq!(errors.len(), 1, "{errors:?}");
         assert!(errors[0].contains("b.toml") && errors[0].contains("my-blackwidow"), "{errors:?}");
+    }
+
+    #[test]
+    fn actuation_validation_and_roster() {
+        let base = format!(
+            "{}\n[actuation]\nmax_tenths = 28\ndefault_tenths = 12\nrelease_delta = 256\nextra_keys = [{{ id = 127, name = \"LEFT_GUI\", led = \"Left Windows\" }}]\n",
+            LIT.replace("features = [\"lighting\", \"keymap\"]", "features = [\"lighting\", \"keymap\", \"actuation\"]")
+        );
+        let d = DeviceDef::from_toml(&base).unwrap();
+        let ids: Vec<u8> = d.actuation_keys().into_iter().map(|k| k.id).collect();
+        assert_eq!(ids, vec![31, 127]);
+        assert_eq!(d.find_actuation_key("Left Windows").unwrap().id, 127);
+        assert_eq!(d.find_actuation_key("#127").unwrap().name, "LEFT_GUI");
+        assert_eq!(d.find_actuation_key("a").unwrap().id, 31);
+
+        // Missing section
+        assert!(err(&LIT
+            .replace("features = [\"lighting\", \"keymap\"]", "features = [\"lighting\", \"keymap\", \"actuation\"]"))
+        .contains("no [actuation] section"));
+        // Bounds
+        assert!(err(&base.replace("max_tenths = 28", "max_tenths = 41")).contains("max_tenths"));
+        assert!(err(&base.replace("default_tenths = 12", "default_tenths = 29")).contains("default_tenths"));
+        assert!(err(&base.replace("release_delta = 256", "release_delta = 0")).contains("release_delta"));
+        assert!(err(&base.replace("release_delta = 256", "release_delta = 1638")).contains("release_delta"));
+        // Reserved / duplicate ids
+        assert!(err(&base.replace("id = 127", "id = 0")).contains("invalid id 0"));
+        assert!(err(&base.replace("id = 127", "id = 255")).contains("invalid id 255"));
+        assert!(err(&base.replace("id = 127", "id = 31")).contains("listed twice"));
+        // Duplicate normalized name and LED
+        assert!(err(&base.replace("name = \"LEFT_GUI\"", "name = \"a\"")).contains("duplicate key name"));
+        assert!(err(&base.replace("led = \"Left Windows\"", "led = \" a \"")).contains("duplicate LED name"));
+        // Exclude overlaps extra
+        assert!(err(&base.replace("release_delta = 256", "release_delta = 256\nexclude_keys = [127]"))
+            .contains("exclude_keys"));
+        // Exclude removes keymap entry
+        let ex = DeviceDef::from_toml(&base.replace("release_delta = 256", "release_delta = 256\nexclude_keys = [31]"))
+            .unwrap();
+        assert_eq!(ex.actuation_keys().into_iter().map(|k| k.id).collect::<Vec<_>>(), vec![127]);
     }
 }

@@ -52,6 +52,7 @@ pub fn default_placement(def: &DeviceDef) -> Placement {
         Kind::Keyboard => Placement { x: 0.0, y: 0.0 },
         Kind::Mouse => Placement { x: 20.75, y: 3.1 },
         Kind::Mousemat => Placement { x: 11.125, y: 3.375 },
+        Kind::Other => Placement { x: 8.125, y: -3.0 },
         _ => Placement { x: 0.0, y: 8.0 },
     }
 }
@@ -70,18 +71,16 @@ fn kind_rank(k: Kind) -> u8 {
 }
 
 /// The devices the desk shows, in desk order (keyboards, mice, mats, the rest; file order within a kind):
-/// every supported device with a layout, every device the config places, and every connected device with a
-/// layout. Devices without a matrix and layout never appear.
+/// every connected device with a layout and every active external OpenRGB device. Devices without a matrix
+/// and layout never appear; saved placements in `_configured` are applied by [`arrange`] when a device
+/// connects.
 pub fn desk_devices<'a>(
     defs: impl IntoIterator<Item = &'a DeviceDef>,
-    configured: &HashMap<String, Placement>,
+    _configured: &HashMap<String, Placement>,
     connected: impl Fn(&str) -> bool,
 ) -> Vec<&'a DeviceDef> {
-    let mut v: Vec<&DeviceDef> = defs
-        .into_iter()
-        .filter(|d| d.lit().is_some())
-        .filter(|d| !d.is_experimental() || configured.contains_key(&d.id) || connected(&d.id))
-        .collect();
+    let mut v: Vec<&DeviceDef> =
+        defs.into_iter().filter(|d| d.lit().is_some()).filter(|d| connected(&d.id) || is_external(&d.id)).collect();
     v.sort_by_key(|d| kind_rank(d.kind));
     v
 }
@@ -116,8 +115,17 @@ pub fn arrange<'a>(
 
 fn auto_place(def: &DeviceDef, placed: &[(Kind, &PlacedDevice)]) -> Placement {
     let same: Vec<&PlacedDevice> = placed.iter().filter(|(k, _)| *k == def.kind).map(|(_, p)| *p).collect();
-    let Some(first) = same.first() else { return default_placement(def) };
     let Some(origin) = place(def, Placement { x: 0.0, y: 0.0 }) else { return default_placement(def) };
+    let Some(first) = same.first() else {
+        if def.kind == Kind::Other {
+            if let Some((_, kb)) = placed.iter().find(|(k, _)| *k == Kind::Keyboard) {
+                let bx = kb.center().0 - origin.w / 2.0;
+                let by = kb.y - GAP - origin.h;
+                return Placement { x: bx - origin.x, y: by - origin.y };
+            }
+        }
+        return default_placement(def);
+    };
     let bottom = |ps: &[&PlacedDevice]| ps.iter().map(|p| p.y + p.h).fold(f32::MIN, f32::max);
     let right = |ps: &[&PlacedDevice]| ps.iter().map(|p| p.x + p.w).fold(f32::MIN, f32::max);
     // top-left of the new device's body
@@ -422,13 +430,15 @@ pub struct Desk {
     pub devices: Vec<(Kind, PlacedDevice)>,
     pub bounds: Option<Bounds>,
     pub keyboard_center: Option<(f32, f32)>,
+    /// Per-device body bounds, so device-scoped Studio layers can measure relative to those devices.
+    device_bounds: Vec<(String, Bounds)>,
     /// Where each desk device sits (configured, default or auto-placed).
     placements: HashMap<String, Placement>,
 }
 
 impl Desk {
-    /// Supported devices, devices the config places (`configured`) and the `connected` ones, at their
-    /// configured place or auto-placed next to their kind.
+    /// Only `connected` devices and active external OpenRGB devices are placed, at their `configured`
+    /// place (if any) or auto-placed next to their kind.
     pub fn new<'a>(
         defs: impl IntoIterator<Item = &'a DeviceDef>,
         configured: &HashMap<String, Placement>,
@@ -439,8 +449,12 @@ impl Desk {
         let placements = arranged.iter().map(|(d, at, _)| (d.id.clone(), *at)).collect();
         let devices: Vec<(Kind, PlacedDevice)> = arranged.into_iter().map(|(d, _, p)| (d.kind, p)).collect();
         let bounds = desk_bounds(devices.iter().map(|(_, p)| p));
+        let device_bounds = devices
+            .iter()
+            .map(|(_, p)| (p.id.clone(), Bounds { min_x: p.x, min_y: p.y, max_x: p.x + p.w, max_y: p.y + p.h }))
+            .collect();
         let keyboard_center = devices.iter().find(|(k, _)| *k == Kind::Keyboard).map(|(_, p)| p.center());
-        Desk { devices, bounds, keyboard_center, placements }
+        Desk { devices, bounds, keyboard_center, device_bounds, placements }
     }
 
     /// Where a device sits on the desk; its kind's default spot when the desk does not show it.
@@ -468,8 +482,14 @@ impl Desk {
     }
 
     /// The effect inputs for this desk, with these key presses and audio level.
-    pub fn inputs<'a>(&self, presses: &'a [crate::effect::Press], audio: f32) -> crate::effect::Inputs<'a> {
-        crate::effect::Inputs { presses, audio, bounds: self.bounds, keyboard_center: self.keyboard_center }
+    pub fn inputs<'a>(&'a self, presses: &'a [crate::effect::Press], audio: f32) -> crate::effect::Inputs<'a> {
+        crate::effect::Inputs {
+            presses,
+            audio,
+            bounds: self.bounds,
+            device_bounds: &self.device_bounds,
+            keyboard_center: self.keyboard_center,
+        }
     }
 }
 
@@ -517,10 +537,14 @@ mod tests {
         assert!(rx > 16.25, "RU1 should be right of the keyboard, got x={rx}");
     }
 
+    fn is_reference(id: &str) -> bool {
+        matches!(id, "razer-blackwidow-v4-pro-75" | "razer-basilisk-v3-pro" | "razer-goliathus-chroma-extended")
+    }
+
     #[test]
     fn default_desk_bounds_match_the_effect_default() {
         let defs = builtin();
-        let shown = desk_devices(&defs, &HashMap::new(), |_| false);
+        let shown = desk_devices(&defs, &HashMap::new(), is_reference);
         let desk = arrange(&shown, &HashMap::new());
         assert_eq!(
             desk.iter().map(|(d, _, _)| d.id.as_str()).collect::<Vec<_>>(),
@@ -546,7 +570,7 @@ mod tests {
     #[test]
     fn the_default_desk_matches_the_effect_defaults() {
         let defs = builtin();
-        let desk = Desk::new(&defs, &HashMap::new(), |_| false);
+        let desk = Desk::new(&defs, &HashMap::new(), is_reference);
         assert_eq!(desk.devices.len(), 3);
         assert_eq!(desk.bounds, Some(Bounds::DEFAULT));
         let (cx, cy) = desk.keyboard_center.unwrap();
@@ -555,9 +579,24 @@ mod tests {
         assert_eq!(desk.key_position("No Such Key", |_| true), None);
         let kb = defs.iter().find(|d| d.id == "razer-blackwidow-v4-pro-75").unwrap();
         assert_eq!(desk.placement(kb), Placement { x: 0.0, y: 0.0 });
-        assert!(desk.same_places(&Desk::new(&defs, &HashMap::new(), |_| false)));
+        assert!(desk.same_places(&Desk::new(&defs, &HashMap::new(), is_reference)));
         let inputs = desk.inputs(&[], 0.5);
         assert_eq!((inputs.bounds, inputs.keyboard_center, inputs.audio), (desk.bounds, desk.keyboard_center, 0.5));
+    }
+
+    #[test]
+    fn desk_inputs_populates_device_bounds() {
+        let defs = builtin();
+        let desk = Desk::new(&defs, &HashMap::new(), is_reference);
+        assert_eq!(desk.devices.len(), 3);
+        let inputs = desk.inputs(&[], 0.0);
+        let expected: Vec<(String, Bounds)> = desk
+            .devices
+            .iter()
+            .map(|(_, p)| (p.id.clone(), Bounds { min_x: p.x, min_y: p.y, max_x: p.x + p.w, max_y: p.y + p.h }))
+            .collect();
+        assert_eq!(inputs.device_bounds, expected.as_slice());
+        assert_eq!(inputs.device_bounds.len(), desk.devices.len());
     }
 
     /// A made-up experimental keyboard or mouse with a one-LED layout.
@@ -607,10 +646,10 @@ mod tests {
         defs.push(extra("keyboard", "test-kb"));
         defs.push(extra("mouse", "test-mouse"));
         // not connected and not configured: not on the desk
-        let shown = desk_devices(&defs, &HashMap::new(), |_| false);
+        let shown = desk_devices(&defs, &HashMap::new(), is_reference);
         assert!(shown.iter().all(|d| !d.id.starts_with("test-")));
         // connected: below the first keyboard / right of the first mouse; the three keep their places
-        let shown = desk_devices(&defs, &HashMap::new(), |id| id.starts_with("test-"));
+        let shown = desk_devices(&defs, &HashMap::new(), |id| is_reference(id) || id.starts_with("test-"));
         let desk = arrange(&shown, &HashMap::new());
         let get = |id: &str| desk.iter().find(|(d, _, _)| d.id == id).unwrap();
         let (_, kb_at, kb) = get("razer-blackwidow-v4-pro-75");
@@ -622,11 +661,11 @@ mod tests {
         let (_, _, m2) = get("test-mouse");
         assert!((m2.x - (mouse.x + mouse.w + GAP)).abs() < 1e-4, "{m2:?}");
         assert!((m2.center().1 - mouse.center().1).abs() < 1e-4);
-        // configured devices stay exactly where the config says
+        // configured devices stay exactly where the config says when connected
         let mut cfg = HashMap::new();
         cfg.insert("test-mouse".to_string(), Placement { x: -5.0, y: 1.0 });
         cfg.insert("razer-blackwidow-v4-pro-75".to_string(), Placement { x: 2.0, y: 2.0 });
-        let shown = desk_devices(&defs, &cfg, |_| false);
+        let shown = desk_devices(&defs, &cfg, |id| is_reference(id) || id == "test-mouse");
         let desk = arrange(&shown, &cfg);
         let at = |id: &str| desk.iter().find(|(d, _, _)| d.id == id).map(|(_, at, _)| *at).unwrap();
         assert_eq!(at("test-mouse"), Placement { x: -5.0, y: 1.0 });
@@ -635,6 +674,39 @@ mod tests {
         // the unconfigured Basilisk now goes right of the configured mouse
         let (_, _, b) = desk.iter().find(|(d, _, _)| d.id == "razer-basilisk-v3-pro").unwrap();
         assert!(b.x > -5.0);
+    }
+
+    #[test]
+    fn other_device_defaults_centered_above_keyboard() {
+        let defs = vec![extra("keyboard", "test-kb"), extra("other", "test-other")];
+        let desk = Desk::new(&defs, &HashMap::new(), |_| true);
+        let kb = &desk.devices.iter().find(|(_, d)| d.id == "test-kb").unwrap().1;
+        let other = &desk.devices.iter().find(|(_, d)| d.id == "test-other").unwrap().1;
+        assert!((other.center().0 - kb.center().0).abs() < 1e-4, "{other:?} vs {kb:?}");
+        assert!(((other.y + other.h) - (kb.y - GAP)).abs() < 1e-4, "{other:?} vs {kb:?}");
+        // without a keyboard, falls back to default_placement
+        let alone = Desk::new(&defs, &HashMap::new(), |id| id == "test-other");
+        let other_def = &defs[1];
+        assert_eq!(default_placement(other_def), Placement { x: 8.125, y: -3.0 });
+        assert_eq!(alone.placement(other_def), default_placement(other_def));
+    }
+
+    #[test]
+    fn disconnected_devices_are_omitted_even_when_supported_or_configured() {
+        let mut defs = builtin();
+        defs.push(extra("mouse", "test-mouse"));
+        let mut cfg = HashMap::new();
+        cfg.insert("razer-blackwidow-v4-pro-75".to_string(), Placement { x: 2.0, y: 2.0 });
+        cfg.insert("test-mouse".to_string(), Placement { x: -5.0, y: 1.0 });
+        let empty = Desk::new(&defs, &cfg, |_| false);
+        assert!(empty.devices.is_empty());
+        assert_eq!(empty.bounds, None);
+        assert_eq!(empty.keyboard_center, None);
+        // reconnecting restores the saved placement
+        let reconnected = Desk::new(&defs, &cfg, |id| id == "test-mouse" || id == "razer-blackwidow-v4-pro-75");
+        assert_eq!(reconnected.devices.len(), 2);
+        assert_eq!(reconnected.placement_of("test-mouse"), Some(Placement { x: -5.0, y: 1.0 }));
+        assert_eq!(reconnected.placement_of("razer-blackwidow-v4-pro-75"), Some(Placement { x: 2.0, y: 2.0 }));
     }
 
     #[test]
@@ -728,12 +800,12 @@ mod tests {
         let mut defs = builtin();
         defs.push(board());
         defs.push(external_def("openrgb:vengeance", "Corsair Vengeance", &[zone("DRAM", ZoneKind::Linear, 10)]));
-        let desk = Desk::new(&defs, &HashMap::new(), |_| false);
+        let desk = Desk::new(&defs, &HashMap::new(), is_reference);
         let get = |id: &str| &desk.devices.iter().find(|(_, d)| d.id == id).unwrap().1;
         let (kb, mb, ram) =
             (get("razer-blackwidow-v4-pro-75"), get("openrgb:asus-rog-strix"), get("openrgb:vengeance"));
         // the Razer devices keep their places
-        let plain = Desk::new(&builtin(), &HashMap::new(), |_| false);
+        let plain = Desk::new(&builtin(), &HashMap::new(), is_reference);
         for (_, d) in &plain.devices {
             let now = get(&d.id);
             assert_eq!((now.x, now.y), (d.x, d.y), "{} moved", d.id);
@@ -750,7 +822,7 @@ mod tests {
         assert!(desk.bounds.unwrap().min_x <= ram.x);
         let mut cfg = HashMap::new();
         cfg.insert("openrgb:vengeance".to_string(), Placement { x: 30.0, y: 2.0 });
-        let desk = Desk::new(&defs, &cfg, |_| false);
+        let desk = Desk::new(&defs, &cfg, is_reference);
         let ram = &desk.devices.iter().find(|(_, d)| d.id == "openrgb:vengeance").unwrap().1;
         assert!((ram.center().0 - 30.0).abs() < 1e-4 && (ram.center().1 - 2.0).abs() < 1e-4);
     }
