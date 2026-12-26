@@ -1,9 +1,11 @@
 //! Battery notifications: every 10 minutes while the app runs (window or tray), read the battery of each
 //! device with the `power` feature over the control pipe and notify once per threshold per discharge cycle.
 
+use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
-use std::time::Duration;
-use tauri::{AppHandle, Manager, Runtime};
+use std::sync::Mutex;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use tauri::{AppHandle, Emitter, Manager, Runtime};
 use tauri_plugin_notification::NotificationExt;
 use uncoil_core::features::power::PowerState;
 use uncoil_core::features::Feature;
@@ -14,12 +16,58 @@ use crate::AppState;
 
 /// How often the battery is read.
 pub const INTERVAL: Duration = Duration::from_secs(10 * 60);
-/// The first read, a little after the app starts (the engine may still be finding devices).
-const FIRST_CHECK: Duration = Duration::from_secs(60);
+/// Quick initial fetch shortly after launch so the tray and UI show battery levels quickly.
+const INITIAL_FETCH: Duration = Duration::from_secs(5);
+/// Shorter retry when no readings were available (e.g. engine still starting at login).
+const RETRY_EMPTY: Duration = Duration::from_secs(30);
 /// The second, fixed warning.
 pub const CRITICAL_PCT: u8 = 10;
 /// A level this far above the threshold starts a new cycle even if charging was never seen.
 const REARM_MARGIN: u8 = 5;
+
+/// Cached battery reading for one wireless device, shared between the tray and the window.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BatteryReading {
+    pub id: String,
+    pub name: String,
+    pub battery_pct: Option<u8>,
+    pub charging: Option<bool>,
+    pub updated_unix: u64,
+}
+
+/// Shared cache of wireless device battery readings, populated by the single background battery thread.
+#[derive(Debug, Default)]
+pub struct BatteryCache {
+    readings: Mutex<HashMap<String, BatteryReading>>,
+}
+
+impl BatteryCache {
+    /// Replace the cached readings with the latest poll snapshot (clears disconnected/stale entries).
+    pub fn update(&self, fetched: &[(String, String, PowerState)], now_unix: u64) {
+        let Ok(mut map) = self.readings.lock() else { return };
+        map.clear();
+        for (id, name, p) in fetched {
+            map.insert(
+                id.clone(),
+                BatteryReading {
+                    id: id.clone(),
+                    name: name.clone(),
+                    battery_pct: p.battery_pct,
+                    charging: p.charging,
+                    updated_unix: now_unix,
+                },
+            );
+        }
+    }
+
+    /// Snapshot of cached readings, sorted deterministically by name then id.
+    pub fn list(&self) -> Vec<BatteryReading> {
+        let Ok(map) = self.readings.lock() else { return Vec::new() };
+        let mut out: Vec<BatteryReading> = map.values().cloned().collect();
+        out.sort_by(|a, b| a.name.cmp(&b.name).then_with(|| a.id.cmp(&b.id)));
+        out
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Alert {
@@ -88,7 +136,7 @@ impl BatteryWatch {
 }
 
 /// "Razer Basilisk V3 Pro" → "Basilisk V3 Pro".
-fn short_name(name: &str) -> &str {
+pub fn short_name(name: &str) -> &str {
     name.strip_prefix("Razer ").unwrap_or(name)
 }
 
@@ -124,17 +172,22 @@ pub fn spawn<R: Runtime>(app: AppHandle<R>) {
         .name("battery".into())
         .spawn(move || {
             let mut watch = BatteryWatch::default();
-            std::thread::sleep(FIRST_CHECK);
+            std::thread::sleep(INITIAL_FETCH);
             loop {
+                let current = readings();
+                let now = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+                app.state::<BatteryCache>().update(&current, now);
+                crate::tray::refresh(&app);
+                let _ = app.emit("battery-updated", ());
                 let settings: AppSettings =
                     app.state::<AppState>().settings.lock().map(|s| s.clone()).unwrap_or_default();
                 if settings.battery_notifications {
-                    for (name, alert) in watch.check(&readings(), settings.battery_threshold) {
+                    for (name, alert) in watch.check(&current, settings.battery_threshold) {
                         let (title, body) = words(&name, alert);
                         let _ = app.notification().builder().title(title).body(body).show();
                     }
                 }
-                std::thread::sleep(INTERVAL);
+                std::thread::sleep(if current.is_empty() { RETRY_EMPTY } else { INTERVAL });
             }
         })
         .expect("battery thread starts");
@@ -197,5 +250,48 @@ mod tests {
             ("Basilisk V3 Pro battery is low".into(), "18% left.".into())
         );
         assert_eq!(words("Razer Basilisk V3 Pro", Alert::Charged).0, "Basilisk V3 Pro is charged");
+    }
+
+    #[test]
+    fn battery_cache_stores_sorts_updates_and_clears_readings() {
+        let cache = BatteryCache::default();
+        assert!(cache.list().is_empty());
+
+        let first = vec![
+            (
+                "razer-deathadder-v3-pro".into(),
+                "Razer DeathAdder V3 Pro".into(),
+                PowerState { battery_pct: Some(64), charging: Some(true), ..PowerState::default() },
+            ),
+            (
+                "razer-basilisk-v3-pro".into(),
+                "Razer Basilisk V3 Pro".into(),
+                PowerState { battery_pct: Some(78), charging: Some(false), ..PowerState::default() },
+            ),
+        ];
+        cache.update(&first, 1_700_000_000);
+        let list = cache.list();
+        assert_eq!(list.len(), 2);
+        assert_eq!(list[0].id, "razer-basilisk-v3-pro");
+        assert_eq!(list[0].battery_pct, Some(78));
+        assert_eq!(list[0].charging, Some(false));
+        assert_eq!(list[0].updated_unix, 1_700_000_000);
+        assert_eq!(list[1].id, "razer-deathadder-v3-pro");
+        assert_eq!(list[1].charging, Some(true));
+
+        let second = vec![(
+            "razer-deathadder-v3-pro".into(),
+            "Razer DeathAdder V3 Pro".into(),
+            PowerState { battery_pct: Some(70), charging: Some(true), ..PowerState::default() },
+        )];
+        cache.update(&second, 1_700_000_600);
+        let updated = cache.list();
+        assert_eq!(updated.len(), 1);
+        assert_eq!(updated[0].id, "razer-deathadder-v3-pro");
+        assert_eq!(updated[0].battery_pct, Some(70));
+        assert_eq!(updated[0].updated_unix, 1_700_000_600);
+
+        cache.update(&[], 1_700_001_200);
+        assert!(cache.list().is_empty());
     }
 }

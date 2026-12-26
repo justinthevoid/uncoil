@@ -7,31 +7,47 @@
 	interface Props {
 		label: string;
 		value: number;
+		reverse?: boolean;
 		disabled?: boolean;
 	}
-	let { label, value = $bindable(), disabled = false }: Props = $props();
+	let { label, value = $bindable(), reverse = false, disabled = false }: Props = $props();
 
 	const id = $props.id();
-	const C = 64;
-	const R = 56;
+	const C = 52;
+	const R = 40;
+	const TICKS = [0, 45, 90, 135, 180, 225, 270, 315].map((deg) => {
+		const a = (deg * Math.PI) / 180;
+		const cardinal = deg % 90 === 0;
+		const r1 = R + 2.5;
+		const r2 = cardinal ? R + 7.5 : R + 5.5;
+		return {
+			deg,
+			cardinal,
+			x1: C + Math.cos(a) * r1,
+			y1: C + Math.sin(a) * r1,
+			x2: C + Math.cos(a) * r2,
+			y2: C + Math.sin(a) * r2
+		};
+	});
 
 	let svg: SVGSVGElement;
 	let dragging = $state(false);
+
+	const wrap = (deg: number) => ((Math.round(deg) % 360) + 360) % 360;
+	const travelDeg = $derived(reverse ? (value + 180) % 360 : value);
 
 	// The needle eases to keyboard and click changes but follows the pointer exactly while dragging.
 	const shown = new Spring(0, { stiffness: 0.18, damping: 0.72 });
 	let lastTarget = 0;
 	$effect(() => {
 		// unwrap so the needle takes the short way round 0/360
-		let target = value;
+		let target = travelDeg;
 		while (target - lastTarget > 180) target -= 360;
 		while (target - lastTarget < -180) target += 360;
 		lastTarget = target;
 		shown.set(target, dragging || reducedMotion() ? { instant: true } : undefined);
 	});
 	const rad = $derived((shown.current * Math.PI) / 180);
-
-	const wrap = (deg: number) => ((Math.round(deg) % 360) + 360) % 360;
 
 	/** Plain-words direction, in desk terms: x runs left to right, y runs toward you. */
 	const describe = (deg: number) => {
@@ -50,7 +66,7 @@
 		if (dx * dx + dy * dy < 16) return;
 		let deg = (Math.atan2(dy, dx) * 180) / Math.PI;
 		if (e.shiftKey) deg = Math.round(deg / 15) * 15;
-		value = wrap(deg);
+		value = wrap(reverse ? deg + 180 : deg);
 	}
 	function onpointerdown(e: PointerEvent) {
 		if (disabled || e.button !== 0) return;
@@ -83,16 +99,16 @@
 	</div>
 	<svg
 		bind:this={svg}
-		viewBox="0 0 128 128"
-		width="128"
-		height="128"
+		viewBox="0 0 104 104"
+		width="104"
+		height="104"
 		role="slider"
 		tabindex={disabled ? -1 : 0}
 		aria-labelledby="{id}-label"
 		aria-valuemin={0}
 		aria-valuemax={359}
 		aria-valuenow={value}
-		aria-valuetext="{value} degrees, {describe(value)}"
+		aria-valuetext="{value} degrees{reverse ? ' (reversed)' : ''}, bands travel {describe(travelDeg)}"
 		aria-disabled={disabled}
 		aria-describedby="{id}-help"
 		class:dragging
@@ -102,12 +118,15 @@
 		onpointercancel={onpointerup}
 		{onkeydown}
 	>
+		{#each TICKS as t (t.deg)}
+			<line class="tick" class:cardinal={t.cardinal} x1={t.x1} y1={t.y1} x2={t.x2} y2={t.y2} />
+		{/each}
 		<circle cx={C} cy={C} r={R} class="face" />
-		<line class="needle" x1={C} y1={C} x2={C + Math.cos(rad) * (R - 14)} y2={C + Math.sin(rad) * (R - 14)} />
-		<circle class="tip" cx={C + Math.cos(rad) * (R - 14)} cy={C + Math.sin(rad) * (R - 14)} r="6" />
-		<circle cx={C} cy={C} r="4" class="hub" />
+		<line class="needle" x1={C} y1={C} x2={C + Math.cos(rad) * (R - 11)} y2={C + Math.sin(rad) * (R - 11)} />
+		<circle class="tip" cx={C + Math.cos(rad) * (R - 11)} cy={C + Math.sin(rad) * (R - 11)} r="5" />
+		<circle cx={C} cy={C} r="3.5" class="hub" />
 	</svg>
-	<p class="caption">Bands travel {describe(value)}.</p>
+	<p class="caption">Bands travel {describe(travelDeg)}.</p>
 	<p class="sr-only" id="{id}-help">Drag, or use the arrow keys. Hold Shift for 15 degree steps.</p>
 </div>
 
@@ -126,7 +145,7 @@
 		align-items: baseline;
 		width: 100%;
 	}
-		output {
+	output {
 		font-size: 13px;
 	}
 	svg {
@@ -139,6 +158,15 @@
 	}
 	svg:focus-visible {
 		outline-offset: 2px;
+	}
+	.tick {
+		stroke: var(--color-seam-2);
+		stroke-width: 1.25;
+		stroke-linecap: round;
+	}
+	.tick.cardinal {
+		stroke: var(--color-ink-4);
+		stroke-width: 1.5;
 	}
 	.face {
 		fill: var(--color-surface-2);

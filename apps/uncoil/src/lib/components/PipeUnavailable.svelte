@@ -23,7 +23,10 @@
 		<h1 class="page-title">This device isn't connected</h1>
 		<p>{what} needs the device plugged in (or its receiver connected). It's picked up again within a few seconds of coming back.</p>
 	{/if}
-	<button type="button" class="btn-quiet" onclick={loadDevices}>Try again</button>
+	<div class="actions">
+		<button type="button" class="btn-quiet" onclick={loadDevices}>Try again</button>
+		<button type="button" class="btn-quiet" onclick={() => window.dispatchEvent(new CustomEvent('uncoil:open-engine'))}>Open Engine diagnostics</button>
+	</div>
 </div>
 
 <style>
@@ -43,6 +46,11 @@
 		color: var(--color-ink);
 		text-decoration: underline;
 		text-underline-offset: 2px;
+	}
+	.actions {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 8px;
 	}
 	code {
 		font-family: ui-monospace, 'Cascadia Mono', Consolas, monospace;

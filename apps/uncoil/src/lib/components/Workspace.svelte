@@ -12,8 +12,16 @@
 		panelLabel?: string;
 		/** A quiet tag after the title, e.g. "Experimental", with a one-line explanation as its tooltip. */
 		badge?: { text: string; title: string } | null;
+		/** Where edits on this page live and persist. */
+		scope?: 'computer' | 'session' | 'device';
 	}
-	let { title, subtitle, tools, children, panel, panelLabel = 'Details', badge = null }: Props = $props();
+	let { title, subtitle, tools, children, panel, panelLabel = 'Details', badge = null, scope }: Props = $props();
+
+	const SCOPE_LABEL: Record<NonNullable<Props['scope']>, string> = {
+		computer: 'Applies now · Saved on this computer',
+		session: 'Temporary · Ends when disconnected',
+		device: 'Saved on the device · Works without uncoil'
+	};
 </script>
 
 <div class="ws" class:has-panel={!!panel}>
@@ -23,6 +31,7 @@
 				<div class="title-row">
 					<h1 class="page-title">{title}</h1>
 					{#if badge}<span class="badge" title={badge.title}>{badge.text}</span>{/if}
+					{#if scope}<span class="scope">{SCOPE_LABEL[scope]}</span>{/if}
 				</div>
 				{#if subtitle}<p class="sub">{subtitle}</p>{/if}
 			</div>
@@ -56,8 +65,9 @@
 	}
 	.head {
 		display: flex;
+		flex-wrap: wrap;
 		align-items: center;
-		gap: 12px;
+		gap: 8px 12px;
 		min-height: 34px;
 	}
 	.titles {
@@ -66,14 +76,28 @@
 	}
 	.title-row {
 		display: flex;
+		flex-wrap: wrap;
 		align-items: center;
-		gap: 10px;
+		gap: 4px 10px;
 	}
 	.badge {
 		padding: 1px 8px;
 		border: var(--hair-strong);
 		border-radius: var(--radius-sm);
 		color: var(--color-ink-2);
+		font-size: 11.5px;
+		font-weight: 500;
+		line-height: 18px;
+		white-space: nowrap;
+	}
+	.scope {
+		display: inline-flex;
+		align-items: center;
+		padding: 1px 8px;
+		border: var(--hair);
+		border-radius: var(--radius-sm);
+		background: var(--color-surface);
+		color: var(--color-ink-3);
 		font-size: 11.5px;
 		font-weight: 500;
 		line-height: 18px;
@@ -102,14 +126,24 @@
 		background: var(--color-raised);
 		overflow: auto;
 	}
-	@container view (max-width: 720px) {
+	@container view (max-width: 1040px) {
+		.stage {
+			padding: 16px 16px 20px;
+		}
+	}
+	@container view (max-width: 900px) {
 		.ws.has-panel {
 			grid-template-columns: minmax(0, 1fr);
 			height: auto;
 		}
+		.head {
+			flex-wrap: wrap;
+		}
 		.panel {
+			padding: 16px;
 			border-left: 0;
 			border-top: var(--hair);
+			overflow: visible;
 		}
 		.stage {
 			overflow: visible;

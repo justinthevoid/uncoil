@@ -9,7 +9,7 @@ colors:
   surface-3: "#e2ded7"
   ink: "#1f1d1a"
   ink-2: "#514c45"
-  ink-3: "#6b655d"
+  ink-3: "#615b53"
   ink-4: "#a39d94"
   seam: "#e3e0da"
   seam-2: "#cfcac2"
@@ -17,20 +17,23 @@ colors:
   gel-media: "#b97a12"
   gel-light: "#b13a80"
   gel-system: "#3a63c4"
+  changed: "#1f1d1a"
   ok: "#1f8f3f"
-  warn: "#b45309"
+  warn: "#9a4607"
   ground-dark: "#161514"
   raised-dark: "#1b1a18"
   surface-dark: "#22201e"
   surface-2-dark: "#2b2825"
   ink-dark: "#eeeae4"
   ink-2-dark: "#c2bbb1"
-  ink-3-dark: "#948d83"
+  ink-3-dark: "#a69f95"
   seam-dark: "#2e2b28"
   gel-yours-dark: "#58b06c"
   gel-media-dark: "#e0a33e"
   gel-light-dark: "#cf5aa0"
   gel-system-dark: "#5b84e0"
+  changed-dark: "#eeeae4"
+  ok-dark: "#4ab075"
 typography:
   page-title:
     fontFamily: "Segoe UI Variable Display, Segoe UI, system-ui, sans-serif"
@@ -121,11 +124,12 @@ There is no brand primary. Selection uses the ink colour itself: outlines, the c
 - **Gel: lighting** (gel-light): backlight brighter and dimmer.
 - **Gel: system** (gel-system): sleep, low power, profile and DPI actions.
 - **OK** (ok) and **Warn** (warn): status dots and result lines only.
+- **Changed** (changed): neutral ink dot or corner notch marking user edits separately from the four category gels, so a remapped media/system key or an actuation outlier never confuses "what kind of action" with "changed by you".
 
 ### Neutral
-Ground, raised (top bar, rail, details panel), surface (cards, keycaps), surface-2 and surface-3 (hover, selected, segment track), four ink steps, and two seam greys for hairlines. Every neutral is warm-tinted. Dark-mode values are the `-dark` tokens.
+Ground, raised (top bar, rail, details panel), surface (cards, keycaps), surface-2 and surface-3 (hover, selected, segment track), four ink steps, and two seam greys for hairlines. Every neutral is warm-tinted. Dark-mode values are the `-dark` tokens. Appearance supports a **System / Light / Dark** override (defaulting to System).
 
-Device drawings have their own small set: case, case edge, cap (a keycap's top face) and cap skirt, shell top (a mouse's panels), seam line (hairline seams), LED off, and cloth (the mat). On the lit desk the devices wear their real black finish in both themes (`.device-finish`), because LED colour only reads true on it; on edit screens they follow the theme.
+Device drawings have their own small set: case, case edge, cap (a keycap's top face) and cap skirt, shell top (a mouse's panels), seam line (hairline seams), LED off, and cloth (the mat). On the lit desk the devices wear their real black finish in both themes (`.device-finish`), because LED colour only reads true on it, with a formalized two-tone selection outline (`--desk-select-outer` / `--desk-select-inner`) so chosen devices stay clear on black; on edit screens they follow the theme.
 
 ### Named Rules
 **The Gel Rule.** A colour in the interface is either a gel with its name next to it somewhere on the screen, or a device's real LED colour. Never decoration, never a brand accent.
@@ -143,11 +147,17 @@ Device drawings have their own small set: case, case edge, cap (a keycap's top f
 - **Label** (Text, 500, 12px, ink-3): field labels and small headings, sentence case.
 
 ### Named Rules
-**The Plain Words Rule.** Labels say what things do, in sentence case. No codes, catalog numbers or section numbers. Raw device codes are translated: "Low power mode", not "Razer key 11".
+**The Plain Words Rule.** Labels say what things do, in sentence case. No codes, catalog numbers or section numbers. Raw device codes are translated: "Low power mode", not "Razer key 11". Raw USB PID, layout code, firmware version, busy retries, and copyable diagnostics live only inside a collapsed **Technical details** disclosure on Device info.
+
+### Persistence Scope Labels
+Every panel states honestly where its edits live, using three labels:
+- **Applies now · Saved on this computer** (lighting, Studio, scenes, display/RGB settings)
+- **Temporary · Ends when disconnected** (session-only built-in effects, live `nostore` DPI)
+- **Saved on the device · Works without uncoil** (keymaps, actuation, onboard DPI stages/polling/scroll, dial/screen, onboard built-in effects, power timers)
 
 ## Layout
 
-The shell is a grid: a 52px top bar (brand, Desk and device tabs with connection dots, engine status, settings), a 208px rail, and the main area. Every feature screen uses the Workspace frame: a title row with its tools, a stage, and an optional details panel of 290-340px on the right. The window opens at about 56% × 62.5% of its monitor (1440 × 900 on 2560 × 1440), clamped between 1024 × 680 and 1600 × 1000. Below 720px of view width the panel stacks under the stage. Lists collapse to one column when their own container is under 600px. Keycap second lines hide on boards under 640px, where the gel tab and the list below still carry the meaning.
+The shell is a grid: a 52px top bar (brand, Desk and device tabs with connection dots, engine status, settings), a 208px rail (164px below 1200px), and the main area. Every feature screen uses the Workspace frame: a title row with its tools, a stage, and an optional details panel of 290-340px on the right. The window opens at 1280 × 800 on 1080p and 1440 × 900 on 1440p, clamped between 1024 × 680 and 1600 × 1000. Below 900px of view width the panel stacks under the stage. Lists collapse to one column when their own container is under 600px. Keycap second lines hide on boards under 640px unless `keepSub` is set (Actuation keeps millimeter depths visible).
 
 ## Elevation & Depth
 
@@ -183,7 +193,7 @@ The Desk tab's PC page draws the inside of a mid-tower through its glass side, t
 ### Keyboard (signature)
 Keycaps from the device's real geometry, each key group in its recessed frame, inside the case as measured from the product photo (`lib/art/keyboards.ts`): its front lip carries uncoil's wordmark where the vendor's would be, the BlackWidow's OLED sits right of F12 and its command dial on the right side of the case. The underglow is a light bar along each side where its LEDs run. Keys that do something different on the shown layer carry a gel tab across the top and their action in small ink-3 text under the legend. Win and Fn are dimmed. Under the board, a compact "What Fn changes" list repeats each change with its key, its action and its named gel.
 
-Analog optical keyboards add an **Actuation** rail page reusing the same `Keyboard` diagram, `Slider`, number input, `CheckNotice`, and `WriteButton` (no travel bar). Editable keys come solely from the actuation roster (`Left Windows` is selectable; `Right Fn` and media keys stay dimmed). In `Per key` mode a plain click, Space or Enter toggles keys in the selection. Instead of flagging values against a fixed default, keys differing from the board's most common depth carry the `gel-yours` tab and appear below the board labeled **"Differs from most keys"** with `"Most keys: X.X mm"`.
+Analog optical keyboards add an **Actuation** rail page reusing the same `Keyboard` diagram, `Slider`, number input, `CheckNotice`, and `WriteButton`, plus a compact Swatch-Book vertical cross-section **switch-travel diagram** showing stored press depth, release depth, and min/max travel (never fabricating live key travel). Editable keys come solely from the actuation roster (`Left Windows` is selectable; `Right Fn` and media keys stay dimmed). In `Per key` mode a plain click, Space or Enter toggles keys in the selection. Instead of flagging values against a fixed default, keys differing from the board's most common depth carry the neutral `changed` marker and appear below the board labeled **"Differs from most keys"** with `"Most keys: X.X mm"`.
 
 ### Mouse
 The traced mouse, large, with every remappable button as a clickable region (main buttons, wheel and tilt, the two buttons behind the wheel, side buttons, clutch) and callouts naming the small ones; the profile button underneath is a chip. Changed buttons get a gel fill and outline; the selected one fills with surface-3.
@@ -206,11 +216,11 @@ A plain list of layers, top first, each row showing its swatch, name, what it co
 - **Do** name every gel on screen wherever its colour appears in a list.
 - **Do** draw the device large in the centre of its own screens.
 - **Do** report what the device read back after every save.
-- **Do** follow Windows for light and dark, and design both.
+- **Do** support System / Light / Dark appearance override (defaulting to System), and design both light and dark.
 - **Do** route JS transition durations through `ms()` in `src/lib/motion.ts`.
 
 ### Don't:
 - **Don't** add a brand accent colour, glow, gradients on chrome, or a width-stretched display face.
 - **Don't** add catalog numbers, section numbers or kicker labels.
-- **Don't** show raw protocol codes to users.
+- **Don't** show raw protocol codes in primary UI (keep raw IDs inside Device info's collapsed **Technical details** disclosure).
 - **Don't** animate width, height, padding or margin.

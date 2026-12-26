@@ -16,7 +16,7 @@ export const productId = (n: number) => '0x' + n.toString(16).toUpperCase().padS
 
 export const FEATURE_NAMES: Record<Feature, string> = {
 	lighting: 'Lighting',
-	hw_effects: 'Onboard effects',
+	hw_effects: 'Built-in effects',
 	keymap: 'Key remapping',
 	profiles: 'Onboard profiles',
 	dial: 'Command dial',

@@ -9,6 +9,13 @@ may change config and device-file formats; such changes are called out under **C
 
 ### Fixed
 
+- **Desktop app hardware-trust, persistence, and shell continuity fixes.** Device views now pin onboard
+  profiles explicitly (never guessing Profile 1 when the active profile is unknown), freeze confirmation
+  snapshots with key-repeat guards and disconnect cancellation (clearing capabilities while preserving dimmed
+  workspace continuity), keep the earliest pre-uncoil keymap journal backup across interrupted writes, refuse
+  unsafe Fn-layer factory fallbacks on reset, report `!r.verified` read-back mismatches honestly, prevent
+  autosave error loops, conflict races, and dropped edits on window close and tray/Cmd+Q Quit, and validate finite `f32` values in
+  `Config::save` so non-finite numbers cannot corrupt `config.json`.
 - **Huntsman V3 Pro Low-profile TKL 8KHz (`0x02E6`) actuation ceiling.** Live typing tests on firmware
   `1.01` across `1.0u–6.25u` keys (including stabilized `Right Shift` and `Space`) showed `0.1–2.7 mm`
   register and release cleanly while `2.8 mm` (`45864`, full rated travel) never registers keypresses even
@@ -18,6 +25,35 @@ may change config and device-file formats; such changes are called out under **C
 
 ### Added
 
+- **Desktop app UI/UX overhaul — named scenes, upgraded tray/menu bar, and shared battery cache.** Added
+  `Config.scenes` (`LightingScene`, omitted when empty) with a Swatch Book Scenes strip on Lighting (save,
+  switch with Undo, rename, update, duplicate, pin to tray/menu bar, delete with Undo, and strict JSON
+  import/export with disconnected-device warnings); restructured the tray/menu bar with pinned scenes, Effects
+  and Brightness submenus (plus Restore brightness from 0%), engine status and cached wireless battery rows,
+  graceful flush-save Quit, and a macOS monochrome template icon with dock reopen; added a shared
+  `BatteryCache` (`get_battery_readings`) populating compact battery `%` badges on device tabs and Devices.
+- **Studio selection toolkit, opt-in shortcut capture, and DPI ergonomics.** Added Brush (`Add`/`Remove`) and
+  Marquee rectangle selection, quick key-group presets (`WASD`, `Arrows`, `Function row`, `Number row`,
+  `Letters`, `Modifiers`, `Underglow`, `Logo`), `Invert`, `Clear`, and a keyboard-accessible light checklist
+  across Studio and Lighting Pick lights; Studio duplicate layer, ephemeral Solo preview, inline rename,
+  drag-to-reorder, and per-layer effect/mask stashes; opt-in local-only shortcut capture and verified device
+  actions (`dpi 6`, `dpi 5` clutch, `profile 4` on mice, `shortcut 1` on scroll mice) on Keys/Buttons; and a
+  logarithmic DPI slider, quick presets, stage reordering, and live `nostore` Try stage on Performance.
+- **Staged per-device multi-write review, Engine diagnostics, OpenRGB & effect controls.** Added the
+  single-device `WriteReviewDrawer` staging multi-key remaps (evaluating the effective `left_click_guard` and
+  ordering `button 1` assignments before removals), unified stored Performance changes, and Dial & Screen
+  writes into one frozen confirmation with stamped per-item read-back outcomes; inline diffs, Discard, and
+  Restore previous drafts; Swatch Book inline diagrams for Actuation switch travel (stored thresholds only),
+  Performance scroll-wheel mode, and Dial & Screen corner hardware callouts; reorganized Settings (**General**,
+  **Lighting & OpenRGB**, **Engine**, **About**) with a `System` / `Light` / `Dark` appearance override (CSS
+  and native window theme), `EngineView` diagnostics (status, version match, per-device health, redacted log
+  viewer, open config folder, safe unelevated LaunchAgent/scheduled-task start/restart), validated
+  `openrgb.devices[]` and `openrgb.live.port` editors, Advanced `config.fps` (`5–60`), multi-colour (1–8)
+  Breathing and Starlight palettes, and draggable `wheel.center` origin controls.
+- **Optional onboard save for Built-in effects.** Built-in effects keep session-only runs as the default and
+  now offer an optional confirmed onboard save (`storage: "onboard", write: true` behind `WriteButton`) with
+  explicit no-read-back disclosure, plus a `Built-in effect running` rejoin bar on Lighting for
+  lighting-capable devices.
 - **Keystroke actuation point configuration (Analog Optical Gen-2 keyboards).** Added `actuation` support
   (`02/99` get, `02/19` set, 5-byte-strided up to 15 keys per report, verified on Razer Huntsman V3 Pro
   Low-profile TKL 8KHz `0x02E6` firmware `1.01` across 6 profiles):
@@ -102,6 +138,18 @@ may change config and device-file formats; such changes are called out under **C
 
 ### Changed
 
+- **Swatch Book visual, accessibility, and macOS refinements.** Decoupled the neutral `--color-changed`
+  marker from the four category gels, tightened contrast tokens to WCAG AA, sized default 1080p windows to
+  `1280×800` with a `More (N)` tab overflow popover, added explicit persistence scope pills (`Applies now ·
+  Saved on this computer`, `Temporary · Ends when disconnected`, `Saved on the device · Works without
+  uncoil`), deterministic reduced-motion swatches and Play/Pause preview controls, `Cmd`/`Ctrl+scroll` desk
+  zoom (stopping plain wheel scroll-jacking), spatial keyboard/gel/effect-card arrow navigation, collapsed
+  `Technical details` with sanitized copyable diagnostics on Device info, and accurate executable size text
+  (`~1.4 MB executable`) on About.
+- **PC-side lighting undo/redo & non-destructive selection.** Added 50-step lighting undo/redo
+  (`Ctrl/Cmd+Z`, `Ctrl/Cmd+Shift+Z`), non-destructive per-device lighting selection (`Mixed effects` panel),
+  `WeakMap` Studio layer identity, and `Config::runtime_eq` so scene metadata edits never interrupt active
+  firmware overrides.
 - **`Kind::Other` default placement.** Soundbars and other `Kind::Other` devices without a saved placement
   now default centred above the keyboard, falling back to `(8.125, -3.0)` when no keyboard is on the desk.
 - **The desk shows only detected devices.** Disconnected hardware no longer appears as ghosts on the desk

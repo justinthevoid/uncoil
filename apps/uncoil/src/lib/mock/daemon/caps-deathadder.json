@@ -28,6 +28,8 @@
   ],
   "connected": true,
   "dial_modes": [],
+  "dpi_step": 50,
+  "dpi_storage": "nostore",
   "features": [
     "keymap",
     "profiles",

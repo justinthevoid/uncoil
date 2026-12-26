@@ -1,11 +1,11 @@
 <script lang="ts">
 	import { onMount, untrack } from 'svelte';
-	import { ChevronRight, ExternalLink } from '@lucide/svelte';
+	import { ChevronRight, ExternalLink, Zap } from '@lucide/svelte';
 	import Workspace from '#lib/components/Workspace.svelte';
 	import { pageTitle } from '#lib/pages.ts';
 	import { getDesk, openExternal } from '#lib/api.ts';
 	import { app, deskSources } from '#lib/state.svelte.ts';
-	import { pipe, loadDevices, shortName } from '#lib/daemon.svelte.ts';
+	import { batteryFor, pipe, loadDevices, shortName } from '#lib/daemon.svelte.ts';
 	import { EXPERIMENTAL, EXPERIMENTAL_TEXT, SUPPORT_URL, productId } from '#lib/checks.ts';
 	import type { Config, DeskDevice, DeviceKind } from '#lib/types.ts';
 
@@ -30,7 +30,7 @@
 	const kind: Record<string, string> = { keyboard: 'Keyboard', mouse: 'Mouse', mousemat: 'Mouse mat', headset: 'Headset', other: 'Device' };
 	// Desk devices, then connected devices with no lighting layout (they have no place on the desk).
 	const all = $derived([
-		...desk.filter((d) => !d.id.startsWith('openrgb:')).map((d) => ({ id: d.id, name: d.name, kind: d.kind as DeviceKind, leds: (d.kind === 'mousemat' ? 1 : d.shapes.length) as number | null })),
+		...desk.filter((d) => !d.id.startsWith('openrgb:')).map((d) => ({ id: d.id, name: d.name, kind: d.kind as DeviceKind, leds: d.shapes.length as number | null })),
 		...pipe.devices.filter((p) => app.status?.devices.some((x) => x.id === p.id) && !desk.some((d) => d.id === p.id)).map((p) => ({ id: p.id, name: p.name, kind: p.kind, leds: null }))
 	]);
 	const rows = $derived(
@@ -44,6 +44,7 @@
 				live: !!s,
 				errors: s?.errors ?? 0,
 				link: s?.connection ? s.connection[0].toUpperCase() + s.connection.slice(1) : '—',
+				battery: s ? batteryFor(d.id) : null,
 				leds: d.leds
 			};
 		})
@@ -83,7 +84,19 @@
 				<div class="tr link" role="row">
 					<span role="cell"><button type="button" class="open" onclick={() => onopen(r.id)}><b>{r.name}</b></button><small>{r.kind}{#if r.experimental}<span class="exp" title={EXPERIMENTAL_TEXT}>{EXPERIMENTAL}</span>{/if}</small></span>
 					<span role="cell" class="status"><span class="dot" class:on={r.live} class:warn={r.errors > 0}></span>{!app.status ? 'Unknown' : !r.live ? 'Not connected' : r.errors ? `${r.errors} error${r.errors === 1 ? '' : 's'}` : 'Connected'}</span>
-					<span role="cell">{r.link}</span>
+					<span role="cell" class="link-cell">
+						<span>{r.link}</span>
+						{#if r.battery && r.battery.battery_pct !== null}
+							{@const low = r.battery.battery_pct < 20 && r.battery.charging !== true}
+							<span
+								class="bat num"
+								class:low
+								aria-label={r.battery.charging === true ? `${r.battery.battery_pct}% charging` : `${r.battery.battery_pct}% battery`}
+							>
+								{#if r.battery.charging === true}<Zap size={10} strokeWidth={2.2} aria-hidden="true" />{/if}{r.battery.battery_pct}%
+							</span>
+						{/if}
+					</span>
 					<span role="cell" class="r num">{r.leds ?? 'None'}</span>
 					<span class="go" aria-hidden="true"><ChevronRight size={16} /></span>
 				</div>
@@ -190,6 +203,32 @@
 		display: flex;
 		align-items: center;
 		gap: 8px;
+	}
+	.link-cell {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 6px;
+	}
+	.bat {
+		display: inline-flex;
+		align-items: center;
+		gap: 2px;
+		height: 18px;
+		padding: 0 5px;
+		border: var(--hair);
+		border-radius: var(--radius-sm);
+		background: var(--color-raised);
+		color: var(--color-ink-2);
+		font-size: 11px;
+		font-weight: 500;
+		line-height: 1;
+		white-space: nowrap;
+	}
+	.bat.low {
+		border-color: var(--color-warn);
+		color: var(--color-warn);
+		font-weight: 600;
 	}
 	.dot {
 		width: 7px;

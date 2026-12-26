@@ -1,55 +1,69 @@
 [
   {
+    "default_function": "button 1",
     "description": "mouse button 1",
     "function": "button 1",
+    "has_original": false,
     "key": 1,
     "layer": "normal",
     "name": "LEFT_CLICK",
     "profile": 1
   },
   {
+    "default_function": "button 2",
     "description": "mouse button 2",
     "function": "button 2",
+    "has_original": false,
     "key": 2,
     "layer": "normal",
     "name": "RIGHT_CLICK",
     "profile": 1
   },
   {
+    "default_function": "button 3",
     "description": "mouse button 3",
     "function": "button 3",
+    "has_original": false,
     "key": 3,
     "layer": "normal",
     "name": "WHEEL_CLICK",
     "profile": 1
   },
   {
+    "default_function": "button 4",
     "description": "mouse button 4",
     "function": "button 4",
+    "has_original": false,
     "key": 4,
     "layer": "normal",
     "name": "BACK",
     "profile": 1
   },
   {
+    "default_function": "button 5",
     "description": "mouse button 5",
     "function": "button 5",
+    "has_original": false,
     "key": 5,
     "layer": "normal",
     "name": "FORWARD",
     "profile": 1
   },
   {
+    "default_function": "button 9",
     "description": "mouse button 9",
     "function": "button 9",
+    "has_original": false,
     "key": 9,
     "layer": "normal",
     "name": "WHEEL_UP",
     "profile": 1
   },
   {
+    "default_function": "button 10",
     "description": "mouse button 10",
     "function": "button 10",
+    "has_original": false,
     "key": 10,
     "layer": "normal",
     "name": "WHEEL_DOWN",

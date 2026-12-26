@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import { ExternalLink } from '@lucide/svelte';
+	import { ChevronRight, ExternalLink } from '@lucide/svelte';
 	import Workspace from '#lib/components/Workspace.svelte';
 	import { daemon, openExternal } from '#lib/api.ts';
 	import { app } from '#lib/state.svelte.ts';
@@ -10,8 +10,14 @@
 
 	let { device, desk = null }: { device: { id: string; name: string; kind: DeviceKind }; desk?: DeskDevice | null } = $props();
 
+	let copyState = $state<'idle' | 'copied' | 'failed'>('idle');
+	let copyTimer: ReturnType<typeof setTimeout> | undefined;
+
 	onMount(() => {
 		if (!pipe.loaded) loadDevices();
+		return () => {
+			if (copyTimer) clearTimeout(copyTimer);
+		};
 	});
 	const s = $derived(app.status?.devices.find((d) => d.id === device.id) ?? null);
 	const info = $derived(pipe.devices.find((d) => d.id === device.id) ?? null);
@@ -20,52 +26,124 @@
 	let profiles = $state<ProfileInfo | null>(null);
 	let profileError = $state<string | null>(null);
 	$effect(() => {
-		if (info?.features.includes('profiles')) {
-			daemon<ProfileInfo>('profile.list', device.id)
-				.then((p) => (profiles = p))
-				.catch((e) => (profileError = errorText(e)));
-		}
+		const id = device.id;
+		const hasProfiles = !!info?.features.includes('profiles');
+		profiles = null;
+		profileError = null;
+		if (!hasProfiles) return;
+		daemon<ProfileInfo>('profile.list', id)
+			.then((p) => {
+				if (id !== device.id) return;
+				profiles = p;
+			})
+			.catch((e) => {
+				if (id !== device.id) return;
+				profileError = errorText(e);
+			});
 	});
 
 	// Firmware, keyboard layout and colour: read once per connection by the engine (read-only, any device).
 	let details = $state<DeviceDetails | null>(null);
 	$effect(() => {
+		const id = device.id;
+		details = null;
 		if (!info) return;
-		daemon<DeviceDetails>('info.get', device.id)
-			.then((d) => (details = d))
-			.catch(() => (details = null));
+		daemon<DeviceDetails>('info.get', id)
+			.then((d) => {
+				if (id !== device.id) return;
+				details = d;
+			})
+			.catch(() => {
+				if (id !== device.id) return;
+				details = null;
+			});
 	});
-	const layoutText = $derived(!details ? null : details.layout ?? (details.layout_code !== null ? `Not recognised (code ${details.layout_code})` : null));
+	const layoutText = $derived(!details ? null : (details.layout ?? (details.layout_code !== null ? 'Not recognised' : null)));
 
 	// Checks (experimental devices): what has been confirmed on this connection.
 	let checks = $state<FeatureCheck[]>([]);
 	$effect(() => {
-		if (experimental) {
-			daemon<Capabilities>('capabilities', device.id)
-				.then((c) => (checks = c.checks ?? []))
-				.catch(() => (checks = []));
-		}
+		const id = device.id;
+		checks = [];
+		if (!experimental) return;
+		daemon<Capabilities>('capabilities', id)
+			.then((c) => {
+				if (id !== device.id) return;
+				checks = c.checks ?? [];
+			})
+			.catch(() => {
+				if (id !== device.id) return;
+				checks = [];
+			});
 	});
 	const shown = $derived(checks.filter((c) => c.state !== 'not_needed'));
 	let checking = $state(false);
 	let checkError = $state<string | null>(null);
 	async function runCheck() {
+		const id = device.id;
 		checking = true;
 		checkError = null;
 		try {
-			checks = await daemon<FeatureCheck[]>('check.run', device.id);
+			const next = await daemon<FeatureCheck[]>('check.run', id);
+			if (id !== device.id) return;
+			checks = next;
 		} catch (e) {
+			if (id !== device.id) return;
 			checkError = errorText(e);
 		} finally {
-			checking = false;
+			if (id === device.id) checking = false;
 		}
 	}
 
 	const kind: Record<string, string> = { keyboard: 'Keyboard', mouse: 'Mouse', mousemat: 'Mouse mat', headset: 'Headset', other: 'Device' };
 	const statusText = $derived(!app.status ? 'Engine not running' : s ? (s.errors ? `Connected, ${s.errors} error${s.errors === 1 ? '' : 's'}` : 'Connected') : 'Not connected');
 	const lit = $derived(!!desk || !!info?.features.includes('lighting'));
-	const leds = $derived(!desk ? null : device.kind === 'mousemat' ? 1 : desk.shapes.length);
+	const leds = $derived(desk ? desk.shapes.length : null);
 	const pid = $derived(s?.product_id ?? info?.product_id ?? null);
+
+	// Sanitized non-PII diagnostics only: never include serial numbers, usernames, hostnames, paths, or free-form definition strings.
+	const SAFE_LINKS = new Set(['wired', 'wireless', 'dongle', 'bluetooth', 'fake']);
+	const safeLink = $derived(!s?.connection ? 'none' : SAFE_LINKS.has(s.connection.toLowerCase()) ? s.connection.toLowerCase() : 'other');
+	const safeId = $derived(device.id.replace(/[^a-zA-Z0-9._:-]/g, '_'));
+	const diagnostics = $derived.by(() => {
+		const lines = [
+			`App version: ${__APP_VERSION__}`,
+			`Engine version: ${app.status?.version ?? 'not running'}`,
+			`Device ID: ${safeId}`,
+			`Kind: ${device.kind}`,
+			`Support: ${info?.support ?? 'unknown'}`,
+			`Status: ${statusText}`,
+			`Link: ${safeLink}`,
+			`USB product ID: ${pid !== null ? productId(pid) : 'unknown'}`,
+			`Firmware: ${details?.firmware ?? 'unknown'}`,
+			...(device.kind === 'keyboard' || details?.layout_code != null
+				? [`Layout: ${details?.layout ?? 'unknown'}${details?.layout_code != null ? ` (code ${details.layout_code})` : ''}`]
+				: []),
+			...(details?.variant ? [`Colour: ${details.variant}`] : []),
+			`Lighting: ${lit ? `${leds ?? 'unknown'} LEDs${s ? `, ${s.fps.toFixed(0)} FPS` : ''}` : 'none'}`,
+			`Built-in effect: ${info?.hw_effect ? info.hw_effect.split(' ')[0] : 'none'}`,
+			`Busy retries: ${s ? s.busy_retries : 'unknown'}`,
+			`Errors: ${s ? s.errors : 'unknown'}`,
+			`Features: ${info ? info.features.join(', ') : 'unknown'}`,
+			...(profiles ? [`Profiles: ${profiles.count}/${profiles.max} (active: ${profiles.active ?? 'unknown'})`] : []),
+			...(experimental && shown.length ? [`Checks: ${shown.map((c) => `${c.feature}=${c.state}`).join(', ')}`] : [])
+		];
+		return lines.join('\n');
+	});
+
+	async function copyDiagnostics() {
+		if (copyTimer) clearTimeout(copyTimer);
+		try {
+			if (!navigator.clipboard?.writeText) throw new Error('Clipboard unavailable');
+			await navigator.clipboard.writeText(diagnostics);
+			copyState = 'copied';
+		} catch {
+			copyState = 'failed';
+		}
+		copyTimer = setTimeout(() => {
+			copyState = 'idle';
+		}, 2000);
+	}
 </script>
 
 <Workspace title={shortName(device.name)} subtitle={kind[device.kind]} badge={experimentalBadge(device.id)}>
@@ -75,8 +153,6 @@
 			<dl>
 				<div><dt>Status</dt><dd><span class="dot" class:on={!!s} class:warn={!!s?.errors}></span>{statusText}</dd></div>
 				<div><dt>Link</dt><dd>{s?.connection ? s.connection[0].toUpperCase() + s.connection.slice(1) : '—'}</dd></div>
-				<div><dt>USB product id</dt><dd class="num">{pid !== null ? productId(pid) : '—'}</dd></div>
-				{#if details?.firmware}<div><dt>Firmware</dt><dd class="num">{details.firmware}</dd></div>{/if}
 				{#if layoutText}<div><dt>Keyboard layout</dt><dd>{layoutText}</dd></div>{/if}
 				{#if details?.variant}<div><dt>Colour</dt><dd>{details.variant}</dd></div>{/if}
 				{#if lit}
@@ -85,7 +161,6 @@
 				{:else}
 					<div><dt>Lighting</dt><dd>None</dd></div>
 				{/if}
-				<div><dt>Busy retries</dt><dd class="num">{s ? s.busy_retries : '—'}</dd></div>
 			</dl>
 		</section>
 
@@ -139,6 +214,33 @@
 				{/if}
 			</section>
 		{/if}
+		<details class="card wide tech">
+			<summary class="tech-summary">
+				<ChevronRight size={15} class="chev" aria-hidden="true" />
+				<span class="section-title">Technical details</span>
+			</summary>
+			<div class="tech-body">
+				<dl>
+					<div><dt>Device ID</dt><dd class="selectable mono">{device.id}</dd></div>
+					<div><dt>USB product ID</dt><dd class="num selectable">{pid !== null ? productId(pid) : '—'}</dd></div>
+					<div><dt>Firmware version</dt><dd class="num selectable">{details?.firmware ?? '—'}</dd></div>
+					{#if device.kind === 'keyboard' || details?.layout_code != null}
+						<div><dt>Layout code</dt><dd class="num selectable">{details?.layout_code ?? '—'}</dd></div>
+					{/if}
+					<div><dt>Busy retries</dt><dd class="num">{s ? s.busy_retries : '—'}</dd></div>
+					<div><dt>Errors</dt><dd class="num">{s ? s.errors : '—'}</dd></div>
+				</dl>
+				<div class="diag-wrap">
+					<div class="diag-head">
+						<span class="label">Diagnostics</span>
+						<button type="button" class="btn-quiet copy-btn" onclick={copyDiagnostics}>
+							{copyState === 'copied' ? 'Copied' : copyState === 'failed' ? "Couldn't copy" : 'Copy'}
+						</button>
+					</div>
+					<pre class="diag selectable">{diagnostics}</pre>
+				</div>
+			</div>
+		</details>
 	</div>
 </Workspace>
 
@@ -273,6 +375,66 @@
 		grid-column: 2 / -1;
 		color: var(--color-ink-3);
 		font-size: 12px;
+	}
+	.tech {
+		gap: 0;
+		padding: 0;
+	}
+	.tech-summary {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		padding: 14px 18px;
+		list-style: none;
+		cursor: default;
+	}
+	.tech-summary::-webkit-details-marker {
+		display: none;
+	}
+	.tech-summary :global(.chev) {
+		color: var(--color-ink-3);
+		transition: transform var(--t-fast) var(--ease);
+	}
+	.tech[open] .tech-summary :global(.chev) {
+		transform: rotate(90deg);
+	}
+	.tech-body {
+		display: grid;
+		gap: 16px;
+		padding: 0 18px 18px;
+		border-top: var(--hair);
+	}
+	.mono {
+		font-family: ui-monospace, 'Cascadia Mono', Consolas, monospace;
+		font-size: 12px;
+	}
+	.diag-wrap {
+		display: grid;
+		gap: 8px;
+	}
+	.diag-head {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 12px;
+	}
+	.copy-btn {
+		height: 28px;
+		padding: 0 10px;
+		font-size: 12px;
+	}
+	.diag {
+		margin: 0;
+		padding: 12px 14px;
+		border: var(--hair);
+		border-radius: var(--radius);
+		background: var(--color-raised);
+		color: var(--color-ink-2);
+		font-family: ui-monospace, 'Cascadia Mono', Consolas, monospace;
+		font-size: 11.5px;
+		line-height: 1.5;
+		white-space: pre-wrap;
+		overflow-wrap: anywhere;
 	}
 	@container view (max-width: 640px) {
 		.grid {

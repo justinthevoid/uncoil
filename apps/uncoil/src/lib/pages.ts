@@ -1,7 +1,7 @@
 // One name per page, used by the rail, the page title and the "engine isn't answering" notice, so they
 // can't drift apart.
 
-export type PageId = 'lighting' | 'studio' | 'pc' | 'devices' | 'keys' | 'actuation' | 'buttons' | 'performance' | 'power' | 'dial' | 'effects' | 'info' | 'settings' | 'app' | 'about';
+export type PageId = 'lighting' | 'studio' | 'pc' | 'devices' | 'keys' | 'actuation' | 'buttons' | 'performance' | 'power' | 'dial' | 'effects' | 'info' | 'settings' | 'app' | 'engine' | 'about';
 
 export interface Page {
 	/** Rail label, and the page title unless `title` says otherwise. */
@@ -22,10 +22,11 @@ export const PAGES: Record<PageId, Page> = {
 	performance: { label: 'Performance' },
 	power: { label: 'Battery & sleep' },
 	dial: { label: 'Dial & screen' },
-	effects: { label: 'Onboard effects' },
+	effects: { label: 'Built-in effects' },
 	info: { label: 'Device info' },
-	settings: { label: 'Display & RGB' },
-	app: { label: 'Tray & notifications' },
+	settings: { label: 'Lighting & OpenRGB' },
+	app: { label: 'General', title: 'General' },
+	engine: { label: 'Engine', title: 'Engine', subject: 'Engine diagnostics' },
 	about: { label: 'About', title: 'About uncoil' }
 };
 

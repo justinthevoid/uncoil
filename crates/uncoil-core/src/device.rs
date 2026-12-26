@@ -229,6 +229,9 @@ pub struct DpiDef {
     /// Most DPI stages the mouse keeps; 0 = no stages.
     #[serde(default)]
     pub stages_max: u8,
+    /// Step size between valid DPI values (defaults to 50 when omitted).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub step: Option<u16>,
 }
 
 /// `[poll_rate]`: required with the `poll_rate` feature.
@@ -958,7 +961,10 @@ mod tests {
     fn basilisk_performance_and_power() {
         let defs = builtin();
         let m = defs.iter().find(|d| d.id == "razer-basilisk-v3-pro").unwrap();
-        assert_eq!(m.dpi, Some(DpiDef { min: 100, max: 30000, storage: DpiStorage::Nostore, stages_max: 5 }));
+        assert_eq!(
+            m.dpi,
+            Some(DpiDef { min: 100, max: 30000, storage: DpiStorage::Nostore, stages_max: 5, step: None })
+        );
         let p = m.poll_rate.as_ref().unwrap();
         assert_eq!((p.kind, p.rates.as_slice(), p.set_twice), (PollKind::Classic, &[125, 500, 1000][..], false));
         assert_eq!(m.power, Some(PowerDef { battery: true, idle: true, low_battery: true }));

@@ -254,12 +254,16 @@ fn main() -> Result<()> {
             // a broken file keeps what is running (logged once per change of the file)
             match Config::reload() {
                 Ok(cfg) => {
+                    let prev = shared.config();
+                    let runtime_changed = !prev.runtime_eq(&cfg);
                     let cfg = Arc::new(cfg);
                     *shared.config.write().unwrap() = cfg.clone();
-                    shared.rearrange(&defs);
-                    listeners.sync(&cfg, &shared.inputs, &shared.registry, shared.t0);
-                    shared.generation.fetch_add(1, Ordering::Relaxed);
-                    log::line("config reloaded");
+                    if runtime_changed {
+                        shared.rearrange(&defs);
+                        listeners.sync(&cfg, &shared.inputs, &shared.registry, shared.t0);
+                        shared.generation.fetch_add(1, Ordering::Relaxed);
+                        log::line("config reloaded");
+                    }
                 }
                 Err(why) => log::line(&why),
             }

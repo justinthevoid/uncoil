@@ -13,6 +13,7 @@ use uncoil_core::config::Status;
 use uncoil_core::device::DeviceDef;
 use uncoil_core::features::dial::DialMode;
 use uncoil_core::features::hw_effect::HwEffect;
+use uncoil_core::features::scroll::ScrollMode;
 use uncoil_core::features::Feature;
 use uncoil_core::ipc::{
     self, ActuationCapabilities, Capabilities, CodedError, Command, DeviceInfo, FeatureCheck, KeyInfo, Raw, Request,
@@ -367,6 +368,20 @@ fn capabilities(
             default_tenths: a.default_tenths,
             keys: d.actuation_keys().into_iter().map(|k| KeyInfo { id: k.id, name: k.name, led: k.led }).collect(),
         }),
+        dpi_storage: d.dpi.as_ref().map(|x| x.storage),
+        dpi_step: d.dpi.as_ref().map(|x| x.step.unwrap_or(50)),
+        scroll_modes: d
+            .scroll
+            .as_ref()
+            .filter(|s| s.mode)
+            .map(|s| {
+                if s.v2_mode {
+                    vec![ScrollMode::Tactile, ScrollMode::FreeSpin, ScrollMode::PrecisionTactile]
+                } else {
+                    vec![ScrollMode::Tactile, ScrollMode::FreeSpin]
+                }
+            })
+            .unwrap_or_default(),
     }
 }
 
@@ -443,6 +458,9 @@ mod tests {
         // the Basilisk's unverified features and the experimental mouse start untested
         let b: Capabilities = c.handle(req("capabilities", Some("basilisk"), Value::Null)).into_result().unwrap();
         assert_eq!(b.unverified, vec![Feature::Power, Feature::Scroll]);
+        assert_eq!(b.dpi_storage, Some(uncoil_core::features::performance::DpiStorage::Nostore));
+        assert_eq!(b.dpi_step, Some(50));
+        assert_eq!(b.scroll_modes, vec![ScrollMode::Tactile, ScrollMode::FreeSpin]);
         let state = |caps: &Capabilities, f: Feature| caps.checks.iter().find(|c| c.feature == f).unwrap().state;
         assert_eq!(state(&b, Feature::Scroll), ipc::CheckState::Untested);
         assert_eq!(state(&b, Feature::Dpi), ipc::CheckState::NotNeeded);

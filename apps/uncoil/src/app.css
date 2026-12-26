@@ -18,7 +18,7 @@
 	--color-surface-3: #e2ded7;
 	--color-ink: #1f1d1a;
 	--color-ink-2: #514c45;
-	--color-ink-3: #6b655d;
+	--color-ink-3: #615b53;
 	--color-ink-4: #a39d94;
 	--color-seam: #e3e0da;
 	--color-seam-2: #cfcac2;
@@ -30,8 +30,9 @@
 	--color-gel-system: #3a63c4;
 
 	--color-ok: #1f8f3f;
-	--color-warn: #b45309;
+	--color-warn: #9a4607;
 	--color-select: #1f1d1a;
+	--color-changed: #1f1d1a;
 }
 
 :root {
@@ -60,10 +61,16 @@
 	/* the recessed plate a keyboard's key groups sit in */
 	--plate: #dcd8d0;
 	--shadow-pop: 0 8px 24px rgb(31 29 26 / 0.12), 0 1px 2px rgb(31 29 26 / 0.08);
+	--slider-ring: var(--color-ground);
+}
+
+:root[data-theme='light'] {
+	color-scheme: light;
 }
 
 @media (prefers-color-scheme: dark) {
-	:root {
+	:root:not([data-theme='light']) {
+		color-scheme: dark;
 		--color-ground: #161514;
 		--color-raised: #1b1a18;
 		--color-surface: #22201e;
@@ -71,7 +78,7 @@
 		--color-surface-3: #34302c;
 		--color-ink: #eeeae4;
 		--color-ink-2: #c2bbb1;
-		--color-ink-3: #948d83;
+		--color-ink-3: #a69f95;
 		--color-ink-4: #615b54;
 		--color-seam: #2e2b28;
 		--color-seam-2: #45413c;
@@ -79,9 +86,10 @@
 		--color-gel-media: #e0a33e;
 		--color-gel-light: #cf5aa0;
 		--color-gel-system: #5b84e0;
-		--color-ok: #58b06c;
+		--color-ok: #4ab075;
 		--color-warn: #e3b341;
 		--color-select: #eeeae4;
+		--color-changed: #eeeae4;
 		--cap: #2c2926;
 		--cap-edge: rgb(0 0 0 / 0.35);
 		--cap-skirt: #211f1c;
@@ -93,6 +101,46 @@
 		--plate: #151412;
 		--shadow-pop: 0 10px 28px rgb(0 0 0 / 0.45), 0 1px 2px rgb(0 0 0 / 0.4);
 	}
+}
+
+:root[data-theme='dark'] {
+	color-scheme: dark;
+	--color-ground: #161514;
+	--color-raised: #1b1a18;
+	--color-surface: #22201e;
+	--color-surface-2: #2b2825;
+	--color-surface-3: #34302c;
+	--color-ink: #eeeae4;
+	--color-ink-2: #c2bbb1;
+	--color-ink-3: #a69f95;
+	--color-ink-4: #615b54;
+	--color-seam: #2e2b28;
+	--color-seam-2: #45413c;
+	--color-gel-yours: #58b06c;
+	--color-gel-media: #e0a33e;
+	--color-gel-light: #cf5aa0;
+	--color-gel-system: #5b84e0;
+	--color-ok: #4ab075;
+	--color-warn: #e3b341;
+	--color-select: #eeeae4;
+	--color-changed: #eeeae4;
+	--cap: #2c2926;
+	--cap-edge: rgb(0 0 0 / 0.35);
+	--cap-skirt: #211f1c;
+	--case: #1e1c1a;
+	--case-edge: rgb(0 0 0 / 0.55);
+	--shell-top: #25221f;
+	--led-off: #3a3632;
+	--seam-line: rgb(255 255 255 / 0.16);
+	--plate: #151412;
+	--shadow-pop: 0 10px 28px rgb(0 0 0 / 0.45), 0 1px 2px rgb(0 0 0 / 0.4);
+}
+
+.panel {
+	--slider-ring: var(--color-raised);
+}
+.card {
+	--slider-ring: var(--color-surface);
 }
 
 /* Devices on the lit desk wear their real black finish in both themes: LED colour only reads true on it. */
@@ -108,6 +156,9 @@
 	--plate: #090808;
 	/* the mat's cloth, a step lighter than the devices sitting on it */
 	--cloth: #1d1c1a;
+	/* two-tone selection outline so chosen devices stay legible on dark finishes */
+	--desk-select-outer: #eeeae4;
+	--desk-select-inner: #161514;
 }
 
 @layer base {
@@ -206,6 +257,9 @@
 	.btn:hover:not(:disabled) {
 		opacity: 0.88;
 	}
+	.btn:active:not(:disabled) {
+		opacity: 0.78;
+	}
 	.btn-quiet {
 		border: 1px solid var(--color-seam-2);
 		background: transparent;
@@ -213,6 +267,11 @@
 	}
 	.btn-quiet:hover:not(:disabled) {
 		background: var(--color-surface-2);
+		border-color: var(--color-ink-4);
+	}
+	.btn-quiet:active:not(:disabled) {
+		background: var(--color-surface-3);
+		border-color: var(--color-ink-3);
 	}
 	.btn:disabled,
 	.btn-quiet:disabled {
@@ -236,8 +295,15 @@
 		border-color: var(--color-seam-2);
 	}
 	.input:focus-visible {
-		outline: none;
-		border-color: var(--color-ink-3);
+		outline: 2px solid var(--color-select);
+		outline-offset: 2px;
+		border-color: var(--color-select);
+	}
+
+	/* Allow selecting and copying error messages, device details, versions, and commands. */
+	.selectable {
+		user-select: text;
+		-webkit-user-select: text;
 	}
 
 	/* A result line under an action: a status dot and what the device read back. */

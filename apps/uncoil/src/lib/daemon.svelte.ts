@@ -1,16 +1,30 @@
 // Connected devices as the control pipe reports them, shared by the device pages.
-import { daemon, DaemonError } from './api';
-import type { DeviceInfo } from './types';
+import { daemon, DaemonError, getBatteryReadings } from './api';
+import type { BatteryReading, DeviceInfo } from './types';
 import { EXPERIMENTAL, EXPERIMENTAL_TEXT } from './checks';
 
 export const pipe = $state({
 	devices: [] as DeviceInfo[],
+	batteries: [] as BatteryReading[],
 	loaded: false,
 	loading: false,
 	/** uncoild isn't answering on the pipe (not running, or a build from before the control pipe). */
 	unreachable: false,
 	error: null as string | null
 });
+
+export async function loadBatteries() {
+	try {
+		pipe.batteries = await getBatteryReadings();
+	} catch {
+		/* keep the last cached readings */
+	}
+}
+
+export function batteryFor(id: string): BatteryReading | null {
+	const r = pipe.batteries.find((b) => b.id === id);
+	return r && r.battery_pct !== null ? r : null;
+}
 
 export async function loadDevices() {
 	pipe.loading = true;
@@ -25,6 +39,12 @@ export async function loadDevices() {
 	} finally {
 		pipe.loading = false;
 		pipe.loaded = true;
+	}
+}
+
+export function clearHwEffects() {
+	if (pipe.devices.some((d) => d.hw_effect !== null)) {
+		pipe.devices = pipe.devices.map((d) => (d.hw_effect !== null ? { ...d, hw_effect: null } : d));
 	}
 }
 

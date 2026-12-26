@@ -2,8 +2,9 @@
 // engine (or the mock), and simulated inputs so reactive, ripple and audio effects can be previewed.
 import { getDesk, previewFrame } from './api';
 import { kindsNeeding } from './effects';
-import { reducedMotion } from './motion';
+import { onReducedMotionChange, reducedMotion } from './motion';
 import { deskSources } from './state.svelte';
+import { STILL } from './ticker';
 import type { Config, DeskDevice, Effect, PreviewPress } from './types';
 
 const usesKind = (e: Effect, kinds: string[]): boolean => (e.kind === 'studio' ? e.layers.some((l) => l.enabled && kinds.includes(l.effect.kind)) : kinds.includes(e.kind));
@@ -11,14 +12,21 @@ const KEYS = kindsNeeding('keys');
 const AUDIO = kindsNeeding('audio');
 
 export function createPreview(getConfig: () => Config) {
+	let pausedBySystem = reducedMotion();
 	const state = $state({
 		desk: [] as DeskDevice[],
 		colors: [] as string[][],
-		paused: reducedMotion(),
+		paused: pausedBySystem,
 		/** Simulate typing on random keys for reactive / ripple previews. */
 		simulateTyping: true
 	});
-	let clock = 6;
+	function togglePause() {
+		pausedBySystem = false;
+		state.paused = !state.paused;
+		lastNow = performance.now();
+		changes++;
+	}
+	let clock = STILL;
 	let lastNow = performance.now();
 	let presses: PreviewPress[] = [];
 	let nextSim = 0;
@@ -59,7 +67,8 @@ export function createPreview(getConfig: () => Config) {
 		let json = '';
 		let cfg: Config | null = null;
 		const current = (): Config => {
-			const j = JSON.stringify(getConfig());
+			const raw = getConfig();
+			const j = JSON.stringify({ ...raw, scenes: undefined });
 			if (j !== json || !cfg) {
 				json = j;
 				cfg = JSON.parse(j) as Config;
@@ -110,9 +119,21 @@ export function createPreview(getConfig: () => Config) {
 		};
 		tick();
 		const id = setInterval(tick, 40);
+		const stopMotion = onReducedMotionChange((reduced) => {
+			if (reduced) {
+				if (!state.paused) pausedBySystem = true;
+				state.paused = true;
+			} else if (pausedBySystem) {
+				state.paused = false;
+				pausedBySystem = false;
+			}
+			lastNow = performance.now();
+			changes++;
+		});
 		return () => {
 			alive = false;
 			clearInterval(id);
+			stopMotion();
 		};
 	}
 
@@ -120,6 +141,7 @@ export function createPreview(getConfig: () => Config) {
 		state,
 		start,
 		press,
+		togglePause,
 		uses: (kinds: string[]) => usesKind(getConfig().effect, kinds),
 		/** Does the effect react to key presses or audio (from the effect catalogue)? */
 		needs: (input: 'keys' | 'audio') => usesKind(getConfig().effect, input === 'keys' ? KEYS : AUDIO)

@@ -112,7 +112,7 @@
       "ink-3": {
         "role": "neutral",
         "displayName": "Ink 3",
-        "canonical": "#6b655d",
+        "canonical": "#615b53",
         "tonalRamp": [
           "#292724",
           "#44403b",
@@ -247,7 +247,7 @@
       "warn": {
         "role": "status",
         "displayName": "Warn",
-        "canonical": "#b45309",
+        "canonical": "#9a4607",
         "tonalRamp": [
           "#492204",
           "#793806",
@@ -352,7 +352,7 @@
       "ink-3-dark": {
         "role": "neutral",
         "displayName": "Ink 3 dark",
-        "canonical": "#948d83",
+        "canonical": "#a69f95",
         "tonalRamp": [
           "#292723",
           "#44413b",
@@ -438,6 +438,21 @@
           "#b2c5f0",
           "#eaeffb"
         ]
+      },
+      "changed": {
+        "role": "status",
+        "displayName": "Changed indicator",
+        "canonical": "#1f1d1a",
+        "tonalRamp": [
+          "#161514",
+          "#2a2723",
+          "#45413a",
+          "#615b51",
+          "#948d83",
+          "#c2bbb1",
+          "#eeeae4",
+          "#f7f6f3"
+        ]
       }
     },
     "typographyMeta": {
@@ -499,7 +514,7 @@
     "breakpoints": [
       {
         "name": "panel-stacks",
-        "value": "720px (container: view)"
+        "value": "900px (container: view)"
       },
       {
         "name": "list-one-column",
@@ -511,7 +526,7 @@
       },
       {
         "name": "window",
-        "value": "56% x 62.5% of monitor, 1024x680 to 1600x1000"
+        "value": "1280x800 on 1080p, 1440x900 on 1440p, clamped 1024x680 to 1600x1000"
       }
     ]
   },
@@ -601,21 +616,31 @@
       },
       {
         "name": "The Plain Words Rule",
-        "body": "Labels say what things do, in sentence case. No codes, catalog numbers or section numbers. Raw device codes are translated: \"Low power mode\", not \"Razer key 11\".",
+        "body": "Labels say what things do, in sentence case. No codes, catalog numbers or section numbers. Raw device codes are translated: \"Low power mode\", not \"Razer key 11\". Raw USB PID, layout code, firmware, busy retries, and copyable diagnostics stay inside a collapsed Technical details disclosure on Device info.",
         "section": "typography"
+      },
+      {
+        "name": "Neutral Change Marker",
+        "body": "A neutral ink dot or corner notch (--color-changed) marks user edits independently of the four category gels so category meaning and changed status stay unambiguous.",
+        "section": "colors"
+      },
+      {
+        "name": "Persistence Scope Labels",
+        "body": "Panels state honestly where edits live: Applies now · Saved on this computer, Temporary · Ends when disconnected, or Saved on the device · Works without uncoil.",
+        "section": "narrative"
       }
     ],
     "dos": [
       "Do name every gel on screen wherever its colour appears in a list.",
       "Do draw the device large in the centre of its own screens.",
       "Do report what the device read back after every save.",
-      "Do follow Windows for light and dark, and design both.",
+      "Do support System / Light / Dark appearance override (defaulting to System), and design both light and dark.",
       "Do route JS transition durations through `ms()` in `src/lib/motion.ts`."
     ],
     "donts": [
       "Don't add a brand accent colour, glow, gradients on chrome, or a width-stretched display face.",
       "Don't add catalog numbers, section numbers or kicker labels.",
-      "Don't show raw protocol codes to users.",
+      "Don't show raw protocol codes in primary UI (keep raw IDs inside Device info's collapsed Technical details disclosure).",
       "Don't animate width, height, padding or margin.",
       "Don't imitate Razer's branding, green or product imagery."
     ]

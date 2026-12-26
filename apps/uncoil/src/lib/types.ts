@@ -95,6 +95,15 @@ export interface Placement {
 	y: number;
 }
 
+export interface LightingScene {
+	id: string;
+	name: string;
+	effect: Effect;
+	brightness: number;
+	saturation: number;
+	pinned_to_tray: boolean;
+}
+
 export interface Config {
 	effect: Effect;
 	brightness: number;
@@ -105,6 +114,8 @@ export interface Config {
 	/** Older configs: `true` means `openrgb.mode = "hardware"`. Kept while the engine still reads it. */
 	openrgb_hardware_rainbow?: boolean;
 	openrgb?: OpenRgbConfig;
+	/** Saved lighting presets (omitted from JSON when empty so `Config::default()` stays unchanged). */
+	scenes?: LightingScene[];
 }
 
 /** How uncoil uses OpenRGB for the PC's other lighting (motherboard, RAM, GPU). */
@@ -329,6 +340,9 @@ export interface Capabilities {
 	/** Features of a supported device not yet confirmed on it (their writes wait for a check). */
 	unverified?: Feature[];
 	actuation?: ActuationCapabilities | null;
+	dpi_storage?: 'nostore' | 'varstore' | null;
+	dpi_step?: number | null;
+	scroll_modes?: ('tactile' | 'free_spin' | 'precision_tactile')[];
 }
 
 /** `capabilities` with `probe`: `0F/80` regions and, per region LED, the firmware effects it lists. */
@@ -345,6 +359,12 @@ export interface KeyMapping {
 	/** Spec string, e.g. `"key PRINT_SCREEN"`, `"razer 11"`, `"button 4"`, `"off"`. */
 	function: string;
 	description: string;
+	/** Factory mapping on the normal layer, when recorded in the device definition. */
+	default_function?: string | null;
+	/** True when the journal has a recorded original for this key on this profile and layer. */
+	has_original?: boolean;
+	/** Original mapping recorded before uncoil's first write attempt to this key. */
+	original_function?: string | null;
 }
 
 export interface WriteResult<T> {
@@ -407,6 +427,15 @@ export interface PerformanceState {
 	poll_rates: number[];
 }
 
+/** Cached wireless battery reading from the app's background battery monitor (src-tauri `battery::BatteryReading`). */
+export interface BatteryReading {
+	id: string;
+	name: string;
+	battery_pct: number | null;
+	charging: boolean | null;
+	updated_unix: number;
+}
+
 /** `power.get`. */
 export interface PowerState {
 	battery_pct: number | null;
@@ -435,6 +464,9 @@ export interface DeviceDetails {
 	variant: string | null;
 }
 
+/** Appearance override for the app window. */
+export type Theme = 'system' | 'light' | 'dark';
+
 /** The app's own preferences (src-tauri `AppSettings`, `%APPDATA%\uncoil\app.json`), not the engine's config. */
 export interface AppSettings {
 	/** Closing the window hides it to the tray instead of quitting. */
@@ -444,4 +476,13 @@ export interface AppSettings {
 	battery_notifications: boolean;
 	/** Percent; a second warning comes at 10 %. */
 	battery_threshold: number;
+	/** Window appearance override; missing on older files means `system`. */
+	theme?: Theme;
+}
+
+/** Tail of the daemon's log file (`uncoild.log`), with home-directory paths redacted. */
+export interface EngineLog {
+	exists: boolean;
+	lines: string[];
+	truncated: boolean;
 }

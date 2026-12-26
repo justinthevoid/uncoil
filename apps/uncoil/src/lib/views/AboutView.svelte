@@ -8,6 +8,7 @@
 	const REPO = 'https://github.com/justinthevoid/uncoil';
 	const s = $derived(app.status);
 	const mb = (b: number) => (b / 1048576).toFixed(1);
+	const fmtSize = (b: number) => (b >= 1048576 ? `${mb(b)} MB` : `${Math.round(b / 1024)} KB`);
 </script>
 
 <Workspace title={pageTitle('about')} subtitle="Version {__APP_VERSION__}{s?.version && s.version !== __APP_VERSION__ ? ` (engine ${s.version}; update one to match)` : ''} · free and open source (GPL-3.0-or-later)">
@@ -28,11 +29,11 @@
 			<tbody>
 				<tr><th scope="row">Processes</th><td class="num">17</td><td class="num">1</td></tr>
 				<tr><th scope="row">Memory</th><td class="num">~1.4 GB, growing</td><td class="num">{s?.memory_bytes ? `${mb(s.memory_bytes)} MB right now` : '~3 MB'}</td></tr>
-				<tr><th scope="row">Install size</th><td class="num">~500 MB</td><td class="num">{s?.exe_bytes ? `${Math.round(s.exe_bytes / 1024)} KB` : 'under 1 MB'}</td></tr>
+				<tr><th scope="row">Size on disk</th><td class="num">~500 MB install</td><td class="num">{s?.exe_bytes ? `${fmtSize(s.exe_bytes)} executable` : '~1.4 MB executable'}</td></tr>
 				<tr><th scope="row">Drivers</th><td>Kernel filter drivers</td><td>None</td></tr>
 			</tbody>
 		</table>
-		<p class="note">Synapse figures measured on the maintainer's Windows PC. uncoil's are live while the engine runs.</p>
+		<p class="note">Synapse 4 figures and fallback engine figures measured on the maintainer's Windows PC (uncoil engine size is the daemon executable alone, excluding this optional app). uncoil's memory and executable size are live while the engine runs.</p>
 	</section>
 
 	<p class="credits">Built on what OpenRazer, OpenRGB and OpenSynapse learned about these devices; colours use FastLED's rainbow. Not affiliated with or endorsed by Razer Inc. Razer, Synapse and Chroma are trademarks of Razer Inc.</p>
