@@ -53,9 +53,12 @@
 		colors?: string[];
 		caps?: Map<string, Cap>;
 		selected?: string | null;
+		/** Optional multi-selection set (used by ActuationView in Per key mode). */
+		selectedKeys?: ReadonlySet<string>;
 		onselect?: (shape: string) => void;
 	}
-	let { device, colors, caps, selected = null, onselect }: Props = $props();
+	let { device, colors, caps, selected = null, selectedKeys, onselect }: Props = $props();
+	const isSelected = (name: string) => (selectedKeys ? selectedKeys.has(name) : selected === name);
 
 	const ext = $derived(boardExtent(device));
 	const W = $derived(ext.x1 - ext.x0);
@@ -150,9 +153,9 @@
 				type="button"
 				class="key"
 				style:--gel={cap.gel ? `var(--color-gel-${cap.gel})` : undefined}
-				class:sel={selected === s.name}
+				class:sel={isSelected(s.name)}
 				style={pos(s.x, s.y, s.w - 0.14, s.h - 0.14)}
-				aria-pressed={selected === s.name}
+				aria-pressed={isSelected(s.name)}
 				aria-label={cap.label ?? s.name}
 				onclick={() => onselect?.(s.name)}
 			>

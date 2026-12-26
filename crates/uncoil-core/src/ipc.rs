@@ -16,6 +16,7 @@
 
 pub use crate::config::UnknownDevice;
 use crate::device::{DeviceDef, Kind, Support};
+use crate::features::actuation::ActuationThreshold;
 use crate::features::dial::DialMode;
 use crate::features::hw_effect::{HwEffect, Region, Storage};
 use crate::features::keymap::{Function, Layer};
@@ -317,6 +318,45 @@ pub struct ScrollSetArgs {
     pub write: bool,
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct ActuationDumpArgs {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile: Option<u8>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ActuationGetArgs {
+    pub key: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile: Option<u8>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ActuationSetArgs {
+    /// Target onboard profile (pinned before confirmation).
+    pub profile: u8,
+    #[serde(default)]
+    pub all: bool,
+    #[serde(default)]
+    pub keys: Vec<String>,
+    /// Press depth in tenths of a millimetre (`12` = `1.2 mm`).
+    pub tenths: u8,
+    #[serde(default)]
+    pub write: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ActuationResetArgs {
+    /// Target onboard profile (pinned before confirmation).
+    pub profile: u8,
+    #[serde(default)]
+    pub all: bool,
+    #[serde(default)]
+    pub keys: Vec<String>,
+    #[serde(default)]
+    pub write: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct EffectHwArgs {
     /// Spec string, e.g. `"wave left"`, `"static #ff0000"`.
@@ -398,6 +438,10 @@ commands! {
     PowerSet(PowerSetArgs) = "power.set",
     ScrollGet = "scroll.get",
     ScrollSet(ScrollSetArgs) = "scroll.set",
+    ActuationDump(ActuationDumpArgs) = "actuation.dump",
+    ActuationGet(ActuationGetArgs) = "actuation.get",
+    ActuationSet(ActuationSetArgs) = "actuation.set",
+    ActuationReset(ActuationResetArgs) = "actuation.reset",
     /// Firmware version and, on keyboards, layout and colour variant (`DeviceDetails`); read once per
     /// connection.
     InfoGet = "info.get",
@@ -485,6 +529,8 @@ impl Command {
             Command::PowerSet(_) => p(&[Power], true, &[Power]),
             Command::ScrollGet => p(&[Scroll], false, &[]),
             Command::ScrollSet(_) => p(&[Scroll], true, &[Scroll]),
+            Command::ActuationDump(_) | Command::ActuationGet(_) => p(&[Actuation], false, &[]),
+            Command::ActuationSet(_) | Command::ActuationReset(_) => p(&[Actuation], true, &[Actuation]),
         }
     }
 
@@ -499,6 +545,8 @@ impl Command {
             Command::PerformanceSet(a) => a.write,
             Command::PowerSet(a) => a.write,
             Command::ScrollSet(a) => a.write,
+            Command::ActuationSet(a) => a.write,
+            Command::ActuationReset(a) => a.write,
             _ => false,
         }
     }
@@ -552,6 +600,59 @@ pub struct KeyInfo {
     pub led: Option<String>,
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ActuationCapabilities {
+    pub min_tenths: u8,
+    pub max_tenths: u8,
+    pub step_tenths: u8,
+    pub default_tenths: u8,
+    pub keys: Vec<KeyInfo>,
+}
+
+/// One key's current actuation reading and journal status (`actuation.get`, rows of `actuation.dump`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KeyActuation {
+    pub profile: u8,
+    pub key: u8,
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub led: Option<String>,
+    pub threshold: ActuationThreshold,
+    pub press_tenths: u8,
+    pub release_tenths: u8,
+    #[serde(default)]
+    pub has_original: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub original_press_tenths: Option<u8>,
+    #[serde(default)]
+    pub ambiguous_original: bool,
+}
+
+/// `actuation.dump` result.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ActuationDump {
+    pub profile: u8,
+    pub active_profile: Option<u8>,
+    pub profiles: Vec<u8>,
+    pub keys: Vec<KeyActuation>,
+}
+
+/// `actuation.set` / `actuation.reset` result.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ActuationWriteResult {
+    pub profile: u8,
+    pub before: Vec<KeyActuation>,
+    pub after: Vec<KeyActuation>,
+    pub applied_keys: Vec<u8>,
+    pub unchanged_keys: Vec<u8>,
+    pub skipped_keys: Vec<u8>,
+    pub unknown_keys: Vec<u8>,
+    pub verified: bool,
+    pub unchanged: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub partial_error: Option<String>,
+}
+
 /// `capabilities`: what a device definition declares (plus, with `probe`, what the device reports).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Capabilities {
@@ -578,6 +679,8 @@ pub struct Capabilities {
     /// Features of a supported device not yet confirmed on it (their writes wait for a check).
     #[serde(default)]
     pub unverified: Vec<Feature>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub actuation: Option<ActuationCapabilities>,
 }
 
 /// Read from the device: `0F/80` regions and `0F/81` firmware effects per region.
@@ -1038,6 +1141,16 @@ mod tests {
                 smart_reel: Some(false),
                 write: true,
             }),
+            Command::ActuationDump(ActuationDumpArgs { profile: Some(3) }),
+            Command::ActuationGet(ActuationGetArgs { key: "A".into(), profile: Some(3) }),
+            Command::ActuationSet(ActuationSetArgs {
+                profile: 3,
+                all: false,
+                keys: vec!["A".into()],
+                tenths: 12,
+                write: true,
+            }),
+            Command::ActuationReset(ActuationResetArgs { profile: 3, all: true, keys: vec![], write: true }),
             Command::InfoGet,
         ];
         let mut names = std::collections::HashSet::new();
@@ -1104,6 +1217,20 @@ mod tests {
         assert!(scroll.write_confirmed());
         assert_eq!(scroll.policy(&kb).unsupported(&kb).as_deref(), Some("scroll"));
         assert!(Command::from_parts("scroll.set", Some(r#"{"mode": "wobbly"}"#)).is_err());
+        let act_set =
+            Command::from_parts("actuation.set", Some(r#"{"profile": 3, "all": true, "tenths": 12, "write": true}"#))
+                .unwrap();
+        assert_eq!(
+            act_set.policy(&kb),
+            Policy {
+                required_features: vec![&[Feature::Actuation]],
+                missing: None,
+                needs_write: true,
+                gated: vec![Feature::Actuation]
+            }
+        );
+        assert!(act_set.write_confirmed());
+        assert_eq!(act_set.policy(&kb).unsupported(&kb).as_deref(), Some("actuation"));
         assert_eq!(Command::InfoGet.policy(&kb), Policy::default());
         assert_eq!(Command::InfoGet.policy(&mouse).unsupported(&mouse), None);
     }
@@ -1124,7 +1251,7 @@ mod tests {
     /// One example of every command, with `write: true` and every optional setting given, so each one's
     /// most demanding policy shows.
     fn every_command() -> Vec<Command> {
-        let all = r##"{"key": "#1", "function": "button 1", "mode": "ZOOM", "brightness": 50,
+        let all = r##"{"key": "#1", "keys": ["#1"], "profile": 1, "tenths": 12, "function": "button 1", "mode": "ZOOM", "brightness": 50,
             "effect": "spectrum", "storage": "onboard", "dpi": {"x": 800, "y": 800},
             "stages": {"active": 1, "list": [{"x": 800, "y": 800}]}, "poll_hz": 1000, "idle_s": 300,
             "low_battery_pct": 15, "write": true}"##;

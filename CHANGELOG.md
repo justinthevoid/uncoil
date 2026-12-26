@@ -9,6 +9,21 @@ may change config and device-file formats; such changes are called out under **C
 
 ### Added
 
+- **Keystroke actuation point configuration (Analog Optical Gen-2 keyboards).** Added `actuation` support
+  (`02/99` get, `02/19` set, 5-byte-strided up to 15 keys per report, verified on Razer Huntsman V3 Pro
+  Low-profile TKL 8KHz `0x02E6` firmware `1.01` across 6 profiles):
+  - Pure protocol builders/parsers in `uncoil-core::features::actuation` with named `ActuationThreshold`
+    (`release_raw`, `press_raw`) and zero-safe `next_release`.
+  - Required `Transport::query_once` single-send path (`BeforeSend`/`AfterSend`) and strict `WIRE_LEN`
+    (91-byte) read validation in `uncoil-hid`.
+  - Fail-closed per-batch `fsync`ed journal backups with `batch_id` pairing, orphan reconciliation that
+    blocks automatic restore only for ambiguous keys, exact `(release_raw, press_raw)` inter-batch read-back
+    verification, duplicate-unit write blocking, and `MAX_PROFILES = 6`.
+  - `uncoil actuation dump|get|set|reset` CLI commands with dry-run previews and mandatory `--profile N`
+    with `--write`.
+  - Dedicated **Actuation** page in the desktop app (`All keys` / `Per key` multi-select, profile picker,
+    mode-based `"Differs from most keys"` swatch list, pinned confirmation, honest restore, automatic refresh
+    after incomplete writes).
 - **Audio meter options and device-scoped Studio bounds.** The audio meter now supports `origin` (`left` or
   `center`), `palette` (`meter`, `single` with `color`, or `rainbow`), and `background` (`transparent`,
   `off`, or `color` with `background_color`), with matching controls in Effect settings. Studio layers masked

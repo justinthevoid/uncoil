@@ -6,6 +6,7 @@ use serde_json::Value;
 use std::collections::BTreeMap;
 use uncoil_core::config::Status;
 use uncoil_core::device::{Kind, Support};
+use uncoil_core::features::actuation::{format_mm, parse_mm};
 use uncoil_core::features::dial::{DialMode, DialState};
 use uncoil_core::features::hw_effect::{parse_color, Direction, HwEffect, Storage, DEFAULT_WAVE_SPEED};
 use uncoil_core::features::info::DeviceDetails;
@@ -39,6 +40,15 @@ usage: uncoil [--json] [--pipe NAME] <command>
                                        back up a layer (default: both) to a TOML file
   keymap import DEVICE FILE [--write]  show what differs from FILE; with --write, apply it
 
+  actuation dump DEVICE [--profile N]  every actuation-capable key's press/release point
+  actuation get DEVICE KEY [--profile N]
+                                       one key's actuation point
+  actuation set DEVICE (--all | KEY…) --mm X.X [--profile N] [--write]
+                                       preview or save press depth (0.1 mm steps);
+                                       --write requires explicit --profile N
+  actuation reset DEVICE (--all | KEY…) [--profile N] [--write]
+                                       restore journaled keys to their exact original pair
+
   profile list DEVICE                  onboard profiles (also: profiles DEVICE)
   dial get DEVICE                      active command-dial mode
   dial set DEVICE MODE --write [--enabled A,B,…]
@@ -68,7 +78,7 @@ usage: uncoil [--json] [--pipe NAME] <command>
                                        features not yet confirmed: their writes wait for these)
 
 --json: print results as JSON; an error then goes to stderr as {\"error\": …, \"code\": …}.
---profile N: the onboard profile for keymap and dial commands (1-5, default 1).
+--profile N: the onboard profile for keymap, actuation and dial commands (1-6, default 1 for keymap/dial).
 --fn is short for --layer fn; --colour works like --color.
 DEVICE: an id, a kind (keyboard, mouse, mat) or part of the name (basilisk).
 KEY: a key name (P, F9, PAGE_UP, \"Page Up\") or #id.
@@ -99,6 +109,8 @@ struct Opts {
     low_battery: Option<u8>,
     acceleration: Option<bool>,
     smart_reel: Option<bool>,
+    all: bool,
+    mm: Option<String>,
 }
 
 #[derive(Debug, PartialEq)]
@@ -115,6 +127,21 @@ enum Action {
     Import {
         device: String,
         file: String,
+        write: bool,
+    },
+    ActuationSet {
+        device: String,
+        all: bool,
+        keys: Vec<String>,
+        tenths: u8,
+        profile: Option<u8>,
+        write: bool,
+    },
+    ActuationReset {
+        device: String,
+        all: bool,
+        keys: Vec<String>,
+        profile: Option<u8>,
         write: bool,
     },
 }
@@ -146,6 +173,8 @@ fn parse(argv: &[String]) -> Result<(Opts, Action)> {
             "--low-battery" => o.low_battery = Some(byte(val(a)?.trim_end_matches('%'))?),
             "--acceleration" => o.acceleration = Some(on_off(a, &val(a)?)?),
             "--smart-reel" => o.smart_reel = Some(on_off(a, &val(a)?)?),
+            "--all" => o.all = true,
+            "--mm" => o.mm = Some(val(a)?),
             "-h" | "--help" | "help" => return Ok((o, Action::Help)),
             s if s.starts_with("--") => bail!("unknown option {s}"),
             _ => pos.push(a.clone()),
@@ -189,6 +218,46 @@ fn parse(argv: &[String]) -> Result<(Opts, Action)> {
             Action::Export { device: dev(2)?, file: need(3, "FILE")?, layers, profile }
         }
         ["keymap", "import", ..] => Action::Import { device: dev(2)?, file: need(3, "FILE")?, write: o.write },
+        ["actuation", "dump", ..] => call(dev(2)?, Command::ActuationDump(ActuationDumpArgs { profile: o.profile })),
+        ["actuation", "get", ..] => {
+            call(dev(2)?, Command::ActuationGet(ActuationGetArgs { key: need(3, "KEY")?, profile: o.profile }))
+        }
+        ["actuation", "set", _, keys @ ..] => {
+            let mm = o.mm.as_deref().ok_or_else(|| anyhow!("actuation set needs --mm X.X"))?;
+            let tenths = parse_mm(mm)?;
+            if o.all && !keys.is_empty() {
+                bail!("pass either --all or key names, not both");
+            }
+            if !o.all && keys.is_empty() {
+                bail!("usage: uncoil actuation set DEVICE (--all | KEY…) --mm X.X [--profile N] [--write]");
+            }
+            Action::ActuationSet {
+                device: dev(2)?,
+                all: o.all,
+                keys: keys.iter().map(|s| s.to_string()).collect(),
+                tenths,
+                profile: o.profile,
+                write: o.write,
+            }
+        }
+        ["actuation", "reset", _, keys @ ..] => {
+            if o.all && !keys.is_empty() {
+                bail!("pass either --all or key names, not both");
+            }
+            if !o.all && keys.is_empty() {
+                bail!("usage: uncoil actuation reset DEVICE (--all | KEY…) [--profile N] [--write]");
+            }
+            Action::ActuationReset {
+                device: dev(2)?,
+                all: o.all,
+                keys: keys.iter().map(|s| s.to_string()).collect(),
+                profile: o.profile,
+                write: o.write,
+            }
+        }
+        ["actuation", ..] => {
+            bail!("usage: uncoil actuation (dump|get|set|reset) DEVICE …")
+        }
         ["profile" | "profiles", "list", ..] | ["profiles", ..] => {
             call(dev(2).or_else(|_| dev(1))?, Command::ProfileList)
         }
@@ -437,6 +506,146 @@ fn run(argv: &[String]) -> Result<()> {
             }
         }
         Action::Import { device, file, write } => import(&o, &device, &file, write)?,
+        Action::ActuationSet { device, all, keys, tenths, profile, write } => {
+            run_actuation_write(&o, &device, all, keys, Some(tenths), profile, write)?
+        }
+        Action::ActuationReset { device, all, keys, profile, write } => {
+            run_actuation_write(&o, &device, all, keys, None, profile, write)?
+        }
+    }
+    Ok(())
+}
+
+fn norm_key_cli(s: &str) -> String {
+    let n: String = s.chars().filter(|c| !matches!(c, '_' | ' ' | '-')).flat_map(|c| c.to_uppercase()).collect();
+    n.strip_prefix("KEY").filter(|r| !r.is_empty()).unwrap_or(&n).to_string()
+}
+
+fn match_dump_key<'a>(keys: &'a [KeyActuation], query: &str) -> Option<&'a KeyActuation> {
+    if let Some(id) = query.strip_prefix('#').and_then(parse_u8) {
+        return keys.iter().find(|k| k.key == id);
+    }
+    let q = norm_key_cli(query);
+    keys.iter()
+        .find(|k| norm_key_cli(&k.name) == q || k.led.as_deref().map(norm_key_cli).as_deref() == Some(q.as_str()))
+        .or_else(|| parse_u8(query).and_then(|id| keys.iter().find(|k| k.key == id)))
+}
+
+fn print_actuation_write(device: &str, r: &ActuationWriteResult) {
+    println!(
+        "profile {}: {} applied, {} unchanged, {} skipped, {} unknown",
+        r.profile,
+        r.applied_keys.len(),
+        r.unchanged_keys.len(),
+        r.skipped_keys.len(),
+        r.unknown_keys.len()
+    );
+    if r.unchanged {
+        if r.unchanged_keys.is_empty() && !r.skipped_keys.is_empty() {
+            println!("(no recorded originals to restore; nothing written)");
+        } else {
+            println!("(already set; nothing written)");
+        }
+    } else if r.verified && r.partial_error.is_none() {
+        println!("written to the device and read back");
+    } else {
+        println!(
+            "WARNING: incomplete or unverified write{}; run `uncoil actuation dump {device} --profile {}`",
+            r.partial_error.as_deref().map(|e| format!(" ({e})")).unwrap_or_default(),
+            r.profile
+        );
+    }
+}
+
+fn run_actuation_write(
+    o: &Opts,
+    device: &str,
+    all: bool,
+    keys: Vec<String>,
+    tenths: Option<u8>,
+    profile: Option<u8>,
+    write: bool,
+) -> Result<()> {
+    let mut c = connect(o)?;
+    if !write {
+        let dump: ActuationDump =
+            c.call(Some(device), &Command::ActuationDump(ActuationDumpArgs { profile }))?.into_result()?;
+        let selected: Vec<&KeyActuation> = if all {
+            dump.keys.iter().collect()
+        } else {
+            let mut out = vec![];
+            for q in &keys {
+                let k = match_dump_key(&dump.keys, q).ok_or_else(|| anyhow!("no actuation key `{q}`"))?;
+                if !out.iter().any(|x: &&KeyActuation| x.key == k.key) {
+                    out.push(k);
+                }
+            }
+            out
+        };
+        if o.json {
+            let preview = serde_json::json!({
+                "dry_run": true,
+                "profile": dump.profile,
+                "active_profile": dump.active_profile,
+                "target_tenths": tenths,
+                "keys": selected,
+            });
+            println!("{}", serde_json::to_string_pretty(&preview)?);
+            return Ok(());
+        }
+        let active_tag = if dump.active_profile == Some(dump.profile) { " (active)" } else { "" };
+        println!("dry run for profile {}{active_tag}:", dump.profile);
+        for k in &selected {
+            let cur = format_mm(k.press_tenths);
+            let next = match tenths {
+                Some(t) => format_mm(t),
+                None if k.ambiguous_original => "blocked (ambiguous prior write)".into(),
+                None => {
+                    k.original_press_tenths.map(format_mm).unwrap_or_else(|| "untouched (no recorded original)".into())
+                }
+            };
+            println!("  {:<20} {:>7} -> {next}", k.name, cur);
+        }
+        println!(
+            "{} key(s); nothing written. Repeat with --profile {} --write to apply.",
+            selected.len(),
+            dump.profile
+        );
+        return Ok(());
+    }
+
+    let Some(pinned) = profile else {
+        bail!(
+            "--profile N is required with --write so you confirm the exact onboard slot; run without --write first to see the active profile"
+        );
+    };
+    let cmd = match tenths {
+        Some(t) => Command::ActuationSet(ActuationSetArgs { profile: pinned, all, keys, tenths: t, write: true }),
+        None => Command::ActuationReset(ActuationResetArgs { profile: pinned, all, keys, write: true }),
+    };
+    let res = match c.call(Some(device), &cmd).and_then(|r| r.into_result::<ActuationWriteResult>()) {
+        Ok(r) => r,
+        Err(e) => {
+            let msg = format!("{e:#}");
+            if msg.contains("did not answer in time") {
+                bail!(
+                    "{msg}; write state is unknown because the command may still be running — run `uncoil actuation dump {device} --profile {pinned}` before retrying"
+                );
+            }
+            return Err(e);
+        }
+    };
+    if o.json {
+        println!("{}", serde_json::to_string_pretty(&res)?);
+    } else {
+        print_actuation_write(device, &res);
+    }
+    if !res.verified || res.partial_error.is_some() {
+        let why = res.partial_error.as_deref().unwrap_or("read-back mismatch");
+        bail!(
+            "actuation write incomplete ({why}); run `uncoil actuation dump {device} --profile {}` before retrying",
+            res.profile
+        );
     }
     Ok(())
 }
@@ -619,6 +828,15 @@ fn show(cmd: &Command, v: Value) -> Result<()> {
                     println!("  key map:     {} keys, layers {}", c.keys.len(), layers.join(" + "));
                     println!("               {}", names.join(" "));
                 }
+                if let Some(a) = &c.actuation {
+                    println!(
+                        "  actuation:   {}–{} ({} keys, default {})",
+                        format_mm(a.min_tenths),
+                        format_mm(a.max_tenths),
+                        a.keys.len(),
+                        format_mm(a.default_tenths)
+                    );
+                }
                 if !c.dial_modes.is_empty() {
                     let m: Vec<&str> = c.dial_modes.iter().map(|m| m.name()).collect();
                     println!("  dial modes:  {}", m.join(" "));
@@ -742,6 +960,48 @@ fn show(cmd: &Command, v: Value) -> Result<()> {
             println!("after:");
             print_scroll(&r.after);
             print_verified(&r);
+        }
+        Command::ActuationDump(_) => {
+            let d: ActuationDump = serde_json::from_value(v)?;
+            let active = if d.active_profile == Some(d.profile) { " (active)" } else { "" };
+            println!("profile {}{active} ({} keys):", d.profile, d.keys.len());
+            for k in d.keys {
+                let tag = if k.ambiguous_original {
+                    "  [original ambiguous]"
+                } else if let Some(orig) = k.original_press_tenths {
+                    if orig != k.press_tenths {
+                        "  [changed]"
+                    } else {
+                        ""
+                    }
+                } else {
+                    ""
+                };
+                println!(
+                    "  {:<22} press {:>6}  release {:>6}  (raw {}, {}){tag}",
+                    k.name,
+                    format_mm(k.press_tenths),
+                    format_mm(k.release_tenths),
+                    k.threshold.release_raw,
+                    k.threshold.press_raw
+                );
+            }
+        }
+        Command::ActuationGet(_) => {
+            let k: KeyActuation = serde_json::from_value(v)?;
+            println!(
+                "{} (profile {}): press {}, release {} (raw {}, {})",
+                k.name,
+                k.profile,
+                format_mm(k.press_tenths),
+                format_mm(k.release_tenths),
+                k.threshold.release_raw,
+                k.threshold.press_raw
+            );
+        }
+        Command::ActuationSet(_) | Command::ActuationReset(_) => {
+            let r: ActuationWriteResult = serde_json::from_value(v)?;
+            print_actuation_write("DEVICE", &r);
         }
         Command::InfoGet => {
             let d: DeviceDetails = serde_json::from_value(v)?;
@@ -902,6 +1162,55 @@ mod tests {
         assert!(p("scroll mouse --acceleration maybe").is_err());
         assert!(p("scroll mouse tactile free-spin").is_err());
         assert!(matches!(p("info keyboard").unwrap().1, Action::Call(Some(_), Command::InfoGet)));
+    }
+
+    #[test]
+    fn actuation_commands_parse() {
+        assert!(matches!(
+            p("actuation dump huntsman --profile 3").unwrap().1,
+            Action::Call(Some(_), Command::ActuationDump(ActuationDumpArgs { profile: Some(3) }))
+        ));
+        assert!(matches!(
+            p("actuation get huntsman A").unwrap().1,
+            Action::Call(Some(_), Command::ActuationGet(ActuationGetArgs { profile: None, .. }))
+        ));
+        assert_eq!(
+            p("actuation set huntsman --all --mm 0.8 --profile 3 --write").unwrap().1,
+            Action::ActuationSet {
+                device: "huntsman".into(),
+                all: true,
+                keys: vec![],
+                tenths: 8,
+                profile: Some(3),
+                write: true
+            }
+        );
+        assert_eq!(
+            p("actuation set huntsman W A S D --mm 0.4").unwrap().1,
+            Action::ActuationSet {
+                device: "huntsman".into(),
+                all: false,
+                keys: vec!["W".into(), "A".into(), "S".into(), "D".into()],
+                tenths: 4,
+                profile: None,
+                write: false
+            }
+        );
+        assert_eq!(
+            p("actuation reset huntsman --all --profile 3 --write").unwrap().1,
+            Action::ActuationReset {
+                device: "huntsman".into(),
+                all: true,
+                keys: vec![],
+                profile: Some(3),
+                write: true
+            }
+        );
+        assert!(p("actuation set huntsman --all --mm 1.25").is_err());
+        assert!(p("actuation set huntsman --all A --mm 1.2").is_err());
+        assert!(p("actuation set huntsman --mm 1.2").is_err());
+        assert!(p("actuation reset huntsman").is_err());
+        assert!(p("actuation bogus huntsman").is_err());
     }
 
     fn row(name: &str, f: &str) -> KeyMapping {

@@ -183,6 +183,8 @@ The Desk tab's PC page draws the inside of a mid-tower through its glass side, t
 ### Keyboard (signature)
 Keycaps from the device's real geometry, each key group in its recessed frame, inside the case as measured from the product photo (`lib/art/keyboards.ts`): its front lip carries uncoil's wordmark where the vendor's would be, the BlackWidow's OLED sits right of F12 and its command dial on the right side of the case. The underglow is a light bar along each side where its LEDs run. Keys that do something different on the shown layer carry a gel tab across the top and their action in small ink-3 text under the legend. Win and Fn are dimmed. Under the board, a compact "What Fn changes" list repeats each change with its key, its action and its named gel.
 
+Analog optical keyboards add an **Actuation** rail page reusing the same `Keyboard` diagram, `Slider`, number input, `CheckNotice`, and `WriteButton` (no travel bar). Editable keys come solely from the actuation roster (`Left Windows` is selectable; `Right Fn` and media keys stay dimmed). In `Per key` mode a plain click, Space or Enter toggles keys in the selection. Instead of flagging values against a fixed default, keys differing from the board's most common depth carry the `gel-yours` tab and appear below the board labeled **"Differs from most keys"** with `"Most keys: X.X mm"`.
+
 ### Mouse
 The traced mouse, large, with every remappable button as a clickable region (main buttons, wheel and tilt, the two buttons behind the wheel, side buttons, clutch) and callouts naming the small ones; the profile button underneath is a chip. Changed buttons get a gel fill and outline; the selected one fills with surface-3.
 

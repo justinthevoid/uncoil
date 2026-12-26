@@ -174,10 +174,39 @@ fn status_byte(s: Status) -> u8 {
     }
 }
 
+/// Error from [`Transport::query_once`], distinguishing confirmed pre-send failures from ambiguous ones.
+#[derive(Debug)]
+pub enum QueryOnceError {
+    /// Failed before any report left the host (e.g. Razer device lock busy). Zero bytes were sent.
+    BeforeSend(anyhow::Error),
+    /// Failed during or after `send_feature_report`; the device may have received the report.
+    AfterSend(anyhow::Error),
+}
+
+impl QueryOnceError {
+    pub fn into_anyhow(self) -> anyhow::Error {
+        match self {
+            QueryOnceError::BeforeSend(e) | QueryOnceError::AfterSend(e) => e,
+        }
+    }
+}
+
+impl std::fmt::Display for QueryOnceError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            QueryOnceError::BeforeSend(e) | QueryOnceError::AfterSend(e) => std::fmt::Display::fmt(e, f),
+        }
+    }
+}
+
+impl std::error::Error for QueryOnceError {}
+
 /// Something that can answer a report: the real HID device (uncoil-hid) or a fake in tests.
-/// Implementations retry `busy` replies and skip replies that answer a different command.
+/// Implementations retry `busy` replies and skip replies that answer a different command in `query`.
+/// `query_once` sends the report at most once (for non-idempotent / flash writes).
 pub trait Transport {
     fn query(&mut self, request: &Report) -> anyhow::Result<Reply>;
+    fn query_once(&mut self, request: &Report) -> Result<Reply, QueryOnceError>;
 }
 
 /// Query and require an `ok` status.
@@ -361,6 +390,10 @@ mod tests {
         fn query(&mut self, r: &Report) -> anyhow::Result<Reply> {
             self.0.push((r.class, r.id));
             Ok(Reply { status: Status::Ok, transaction_id: 0, size: 0, class: r.class, id: r.id, raw: [0; MAX_ARGS] })
+        }
+
+        fn query_once(&mut self, r: &Report) -> Result<Reply, QueryOnceError> {
+            self.query(r).map_err(QueryOnceError::AfterSend)
         }
     }
 
