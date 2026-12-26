@@ -3,6 +3,7 @@ name = "uncoil-cli"
 description = "uncoil command line: key maps, profiles, OLED dial and firmware effects via the uncoild daemon"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 

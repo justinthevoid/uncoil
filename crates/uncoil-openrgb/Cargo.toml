@@ -3,6 +3,7 @@ name = "uncoil-openrgb"
 description = "A small OpenRGB SDK client for uncoil (std only, 127.0.0.1 only)"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 
