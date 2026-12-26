@@ -239,7 +239,7 @@ export interface UnknownDevice {
 
 // ---- control pipe (uncoil_core::ipc). Keep in sync with crates/uncoil-core/src/{ipc,features/*}.rs ----
 
-export type Feature = 'lighting' | 'hw_effects' | 'keymap' | 'profiles' | 'dial' | 'oled' | 'dpi' | 'poll_rate' | 'power' | 'scroll';
+export type Feature = 'lighting' | 'hw_effects' | 'keymap' | 'profiles' | 'dial' | 'oled' | 'dpi' | 'poll_rate' | 'power' | 'scroll' | 'actuation';
 /** `experimental`: set up from OpenRazer/OpenRGB data, not yet confirmed on real hardware. */
 export type Support = 'supported' | 'experimental';
 /** A read-only check that gates onboard writes on experimental devices. Supported devices: `not_needed`. */
@@ -271,6 +271,47 @@ export interface KeyInfo {
 	led: string | null;
 }
 
+export interface ActuationCapabilities {
+	min_tenths: number;
+	max_tenths: number;
+	step_tenths: number;
+	default_tenths: number;
+	keys: KeyInfo[];
+}
+
+export interface KeyActuation {
+	profile: number;
+	key: number;
+	name: string;
+	led?: string | null;
+	threshold: { release_raw: number; press_raw: number };
+	press_tenths: number;
+	release_tenths: number;
+	has_original: boolean;
+	original_press_tenths?: number | null;
+	ambiguous_original: boolean;
+}
+
+export interface ActuationDump {
+	profile: number;
+	active_profile: number | null;
+	profiles: number[];
+	keys: KeyActuation[];
+}
+
+export interface ActuationWriteResult {
+	profile: number;
+	before: KeyActuation[];
+	after: KeyActuation[];
+	applied_keys: number[];
+	unchanged_keys: number[];
+	skipped_keys: number[];
+	unknown_keys: number[];
+	verified: boolean;
+	unchanged: boolean;
+	partial_error?: string | null;
+}
+
 export interface Capabilities {
 	id: string;
 	name: string;
@@ -287,6 +328,7 @@ export interface Capabilities {
 	checks: FeatureCheck[];
 	/** Features of a supported device not yet confirmed on it (their writes wait for a check). */
 	unverified?: Feature[];
+	actuation?: ActuationCapabilities | null;
 }
 
 /** `capabilities` with `probe`: `0F/80` regions and, per region LED, the firmware effects it lists. */

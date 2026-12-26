@@ -329,10 +329,11 @@ mod tests {
         };
         let devices = run(None, "devices", None).unwrap();
         assert!(devices.as_array().is_some_and(|d| !d.is_empty()), "{devices}");
-        let key = run(Some("keyboard"), "keymap.get", Some(serde_json::json!({ "key": "P", "layer": "fn" }))).unwrap();
+        let key =
+            run(Some("blackwidow"), "keymap.get", Some(serde_json::json!({ "key": "P", "layer": "fn" }))).unwrap();
         assert_eq!(key["name"], "P");
         let refused =
-            run(Some("keyboard"), "keymap.set", Some(serde_json::json!({ "key": "P", "function": "key F5" })));
+            run(Some("blackwidow"), "keymap.set", Some(serde_json::json!({ "key": "P", "function": "key F5" })));
         assert!(refused.unwrap_err().message.contains("write=true"), "onboard writes need write=true");
         let guard = run(
             Some("basilisk"),

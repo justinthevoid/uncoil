@@ -3,7 +3,8 @@
 //! folders is compiled into the binary (see `build.rs`); extra ones can be dropped into the user's devices
 //! folder.
 
-use crate::features::keymap::KeymapDef;
+use crate::features::actuation::{ActuationDef, MAX_PROTOCOL_TENTHS, RAW_PER_TENTH};
+use crate::features::keymap::{KeyDef, KeymapDef};
 use crate::features::performance::{DpiStorage, PollKind, MAX_STAGES};
 use crate::features::Feature;
 use crate::proto::{CommandGroup, Report, WIRE_LEN};
@@ -327,6 +328,8 @@ pub struct DeviceDef {
     pub power: Option<PowerDef>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scroll: Option<ScrollDef>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub actuation: Option<ActuationDef>,
 }
 
 fn default_features() -> Vec<Feature> {
@@ -354,6 +357,10 @@ fn valid_id(id: &str) -> bool {
     (1..=64).contains(&b.len())
         && b[0] != b'-'
         && b.iter().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || *c == b'-')
+}
+
+fn norm_key_name(s: &str) -> String {
+    s.chars().filter(|c| !matches!(c, '_' | ' ' | '-')).flat_map(|c| c.to_uppercase()).collect()
 }
 
 /// Text from a device file that reaches the log or the GUI: no control characters, at most `max` chars.
@@ -604,7 +611,101 @@ impl DeviceDef {
             }
             _ => {}
         }
+        match &self.actuation {
+            None if self.has(Feature::Actuation) => {
+                bail!("features has \"actuation\" but there is no [actuation] section")
+            }
+            Some(a) => {
+                if a.max_tenths == 0 || a.max_tenths > MAX_PROTOCOL_TENTHS {
+                    bail!("[actuation]: max_tenths {} must be 1-{MAX_PROTOCOL_TENTHS}", a.max_tenths);
+                }
+                if a.default_tenths == 0 || a.default_tenths > a.max_tenths {
+                    bail!("[actuation]: default_tenths {} must be 1-{} (max_tenths)", a.default_tenths, a.max_tenths);
+                }
+                if a.release_delta == 0 || a.release_delta >= RAW_PER_TENTH {
+                    bail!(
+                        "[actuation]: release_delta {} must be 1-{} (below RAW_PER_TENTH)",
+                        a.release_delta,
+                        RAW_PER_TENTH - 1
+                    );
+                }
+                let mut excludes = std::collections::HashSet::new();
+                for &id in &a.exclude_keys {
+                    if id == 0 || id == 0xFF {
+                        bail!("[actuation]: exclude_keys contains invalid id {id} (0 and 255 are reserved)");
+                    }
+                    if !excludes.insert(id) {
+                        bail!("[actuation]: exclude_keys lists id {id} twice");
+                    }
+                }
+                for k in &a.extra_keys {
+                    if k.id == 0 || k.id == 0xFF {
+                        bail!("[actuation]: extra_keys contains invalid id {} (0 and 255 are reserved)", k.id);
+                    }
+                    if excludes.contains(&k.id) {
+                        bail!("[actuation]: extra_keys id {} is also in exclude_keys", k.id);
+                    }
+                    text("actuation.extra_keys: name", &k.name, MAX_SHORT)?;
+                    if let Some(led) = &k.led {
+                        text("actuation.extra_keys: led", led, MAX_SHORT)?;
+                    }
+                }
+                let roster = self.actuation_keys();
+                if roster.is_empty() {
+                    bail!("[actuation]: no actuation keys configured");
+                }
+                let mut ids = std::collections::HashSet::new();
+                let mut names = std::collections::HashSet::new();
+                let mut leds = std::collections::HashSet::new();
+                for k in &roster {
+                    if k.id == 0 || k.id == 0xFF {
+                        bail!("[actuation]: key id {} is invalid (0 and 255 are reserved)", k.id);
+                    }
+                    if !ids.insert(k.id) {
+                        bail!("[actuation]: key id {} listed twice", k.id);
+                    }
+                    let nn = norm_key_name(&k.name);
+                    if !names.insert(nn) {
+                        bail!("[actuation]: duplicate key name {:?}", k.name);
+                    }
+                    if let Some(led) = &k.led {
+                        let nl = norm_key_name(led);
+                        if !leds.insert(nl) {
+                            bail!("[actuation]: duplicate LED name {:?}", led);
+                        }
+                    }
+                }
+            }
+            None => {}
+        }
         Ok(())
+    }
+
+    /// Single verified roster of actuation-capable keys (`[keymap].keys` minus `exclude_keys`, plus `extra_keys`).
+    pub fn actuation_keys(&self) -> Vec<KeyDef> {
+        let Some(act) = &self.actuation else { return vec![] };
+        let mut out: Vec<KeyDef> = self
+            .keymap
+            .as_ref()
+            .map(|km| km.keys.iter().filter(|k| !act.exclude_keys.contains(&k.id)).cloned().collect())
+            .unwrap_or_default();
+        out.extend(act.extra_keys.iter().cloned());
+        out
+    }
+
+    /// Find an actuation key by `#id`, Synapse name (with or without `KEY_`), LED name, or bare numeric id.
+    pub fn find_actuation_key(&self, s: &str) -> Option<KeyDef> {
+        let roster = self.actuation_keys();
+        if let Some(id) = s.strip_prefix('#').and_then(crate::features::parse_u8) {
+            return roster.into_iter().find(|k| k.id == id);
+        }
+        let n = norm_key_name(s);
+        let n = n.strip_prefix("KEY").filter(|r| !r.is_empty()).unwrap_or(&n).to_string();
+        roster
+            .iter()
+            .find(|k| norm_key_name(&k.name) == n || k.led.as_deref().map(norm_key_name).as_deref() == Some(n.as_str()))
+            .cloned()
+            .or_else(|| crate::features::parse_u8(s).and_then(|id| roster.into_iter().find(|k| k.id == id)))
     }
 
     pub fn has(&self, f: Feature) -> bool {
@@ -1153,5 +1254,43 @@ mod tests {
         assert_eq!(claiming, ["my-blackwidow"]);
         assert_eq!(errors.len(), 1, "{errors:?}");
         assert!(errors[0].contains("b.toml") && errors[0].contains("my-blackwidow"), "{errors:?}");
+    }
+
+    #[test]
+    fn actuation_validation_and_roster() {
+        let base = format!(
+            "{}\n[actuation]\nmax_tenths = 28\ndefault_tenths = 12\nrelease_delta = 256\nextra_keys = [{{ id = 127, name = \"LEFT_GUI\", led = \"Left Windows\" }}]\n",
+            LIT.replace("features = [\"lighting\", \"keymap\"]", "features = [\"lighting\", \"keymap\", \"actuation\"]")
+        );
+        let d = DeviceDef::from_toml(&base).unwrap();
+        let ids: Vec<u8> = d.actuation_keys().into_iter().map(|k| k.id).collect();
+        assert_eq!(ids, vec![31, 127]);
+        assert_eq!(d.find_actuation_key("Left Windows").unwrap().id, 127);
+        assert_eq!(d.find_actuation_key("#127").unwrap().name, "LEFT_GUI");
+        assert_eq!(d.find_actuation_key("a").unwrap().id, 31);
+
+        // Missing section
+        assert!(err(&LIT
+            .replace("features = [\"lighting\", \"keymap\"]", "features = [\"lighting\", \"keymap\", \"actuation\"]"))
+        .contains("no [actuation] section"));
+        // Bounds
+        assert!(err(&base.replace("max_tenths = 28", "max_tenths = 41")).contains("max_tenths"));
+        assert!(err(&base.replace("default_tenths = 12", "default_tenths = 29")).contains("default_tenths"));
+        assert!(err(&base.replace("release_delta = 256", "release_delta = 0")).contains("release_delta"));
+        assert!(err(&base.replace("release_delta = 256", "release_delta = 1638")).contains("release_delta"));
+        // Reserved / duplicate ids
+        assert!(err(&base.replace("id = 127", "id = 0")).contains("invalid id 0"));
+        assert!(err(&base.replace("id = 127", "id = 255")).contains("invalid id 255"));
+        assert!(err(&base.replace("id = 127", "id = 31")).contains("listed twice"));
+        // Duplicate normalized name and LED
+        assert!(err(&base.replace("name = \"LEFT_GUI\"", "name = \"a\"")).contains("duplicate key name"));
+        assert!(err(&base.replace("led = \"Left Windows\"", "led = \" a \"")).contains("duplicate LED name"));
+        // Exclude overlaps extra
+        assert!(err(&base.replace("release_delta = 256", "release_delta = 256\nexclude_keys = [127]"))
+            .contains("exclude_keys"));
+        // Exclude removes keymap entry
+        let ex = DeviceDef::from_toml(&base.replace("release_delta = 256", "release_delta = 256\nexclude_keys = [31]"))
+            .unwrap();
+        assert_eq!(ex.actuation_keys().into_iter().map(|k| k.id).collect::<Vec<_>>(), vec![127]);
     }
 }

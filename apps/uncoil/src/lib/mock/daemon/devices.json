@@ -50,5 +50,21 @@
     "name": "Razer DeathAdder V3 Pro",
     "product_id": 182,
     "support": "experimental"
+  },
+  {
+    "connection": "fake",
+    "features": [
+      "lighting",
+      "hw_effects",
+      "keymap",
+      "profiles",
+      "actuation"
+    ],
+    "hw_effect": null,
+    "id": "razer-huntsman-v3-pro-low-profile-tkl-8khz",
+    "kind": "keyboard",
+    "name": "Razer Huntsman V3 Pro Low-profile Tenkeyless 8KHz",
+    "product_id": 742,
+    "support": "experimental"
   }
 ]

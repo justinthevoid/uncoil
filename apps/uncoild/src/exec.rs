@@ -18,9 +18,11 @@
 use crate::checks::Checks;
 use anyhow::{anyhow, bail, Context, Result};
 use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::{BufRead, Write};
 use std::path::PathBuf;
 use uncoil_core::device::{DeviceDef, Kind};
+use uncoil_core::features::actuation::{self, ActuationDef, ActuationThreshold, KeyThreshold};
 use uncoil_core::features::dial::{self, DialMode, DialState};
 use uncoil_core::features::hw_effect::{self, HwEffect, Storage};
 use uncoil_core::features::info::{self, DeviceDetails};
@@ -32,13 +34,13 @@ use uncoil_core::features::profile::{self, ProfileInfo};
 use uncoil_core::features::scroll::{self, ScrollState, Setting};
 use uncoil_core::features::Feature;
 use uncoil_core::ipc::{
-    self, coded, codes, Command, EffectState, KeyMapping, LightingProbe, PerformanceSetArgs, PowerSetArgs, Raw,
-    ScrollSetArgs, WriteResult,
+    self, coded, codes, ActuationDump, ActuationWriteResult, Command, EffectState, KeyActuation, KeyMapping,
+    LightingProbe, PerformanceSetArgs, PowerSetArgs, Raw, ScrollSetArgs, WriteResult,
 };
-use uncoil_core::proto::{self, query_ok, query_read, DeviceMode, Report, Transport};
+use uncoil_core::proto::{self, query_ok, query_read, DeviceMode, QueryOnceError, Report, Transport};
 
-/// Profiles a request may name (onboard profiles are numbered from 1; Razer devices keep at most 5).
-pub const MAX_PROFILES: u8 = 5;
+/// Profiles a request may name (onboard profiles are numbered from 1; Huntsman V3 Pro LP TKL 8KHz keeps 6).
+pub const MAX_PROFILES: u8 = 6;
 
 /// What the renderer must do with the lighting after a command.
 #[derive(Debug, Clone, PartialEq)]
@@ -95,6 +97,8 @@ struct JournalEntry {
     key: Option<u8>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     layer: Option<Layer>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    batch_id: Option<String>,
     before: String,
     after: String,
 }
@@ -111,10 +115,46 @@ impl JournalEntry {
             profile: None,
             key: None,
             layer: None,
+            batch_id: None,
             before: String::new(),
             after: String::new(),
         }
     }
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+struct ActuationBatchOutcome {
+    #[serde(default)]
+    applied: Vec<u8>,
+    #[serde(default)]
+    unchanged: Vec<u8>,
+    #[serde(default)]
+    unknown: Vec<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    error: Option<String>,
+}
+
+#[derive(Debug, Default)]
+struct ActuationOriginals {
+    originals: HashMap<u8, ActuationThreshold>,
+    ambiguous: HashSet<u8>,
+}
+
+fn parse_actuation_map(s: &str) -> BTreeMap<u8, ActuationThreshold> {
+    let Ok(raw) = serde_json::from_str::<BTreeMap<String, [u16; 2]>>(s) else {
+        return BTreeMap::new();
+    };
+    raw.into_iter()
+        .filter_map(|(k, [release_raw, press_raw])| {
+            k.parse::<u8>().ok().map(|id| (id, ActuationThreshold { release_raw, press_raw }))
+        })
+        .collect()
+}
+
+fn format_actuation_map(entries: &[KeyThreshold]) -> String {
+    let map: BTreeMap<String, [u16; 2]> =
+        entries.iter().map(|e| (e.key.to_string(), [e.threshold.release_raw, e.threshold.press_raw])).collect();
+    serde_json::to_string(&map).unwrap_or_else(|_| "{}".into())
 }
 
 impl Journal {
@@ -132,6 +172,19 @@ impl Journal {
         }
     }
 
+    /// Append `e` with `state`, flush and `sync_all()`. Fails closed if the backup cannot be persisted.
+    fn record_strict(&self, e: &JournalEntry, state: State) -> Result<()> {
+        let Some(p) = &self.path else { return Ok(()) };
+        let line =
+            serde_json::to_string(&JournalEntry { state, ..e.clone() }).context("serialize actuation journal entry")?;
+        let mut f = crate::winsec::open_user_file(p, true)
+            .with_context(|| format!("open actuation journal {}", p.display()))?;
+        writeln!(f, "{line}").with_context(|| format!("write actuation journal {}", p.display()))?;
+        f.flush().with_context(|| format!("flush actuation journal {}", p.display()))?;
+        f.sync_all().with_context(|| format!("sync actuation journal {}", p.display()))?;
+        Ok(())
+    }
+
     /// The mapping a key had before uncoil's first write to it, if uncoil ever wrote it.
     fn original(&self, device: &str, profile: u8, key: u8, layer: Layer) -> Option<String> {
         let f = std::fs::File::open(self.path.as_ref()?).ok()?;
@@ -145,6 +198,95 @@ impl Journal {
             .then_some(e.before)
         })
     }
+
+    /// Reconstruct restorable original raw `(release_raw, press_raw)` pairs for `(device, profile)`,
+    /// pairing each `Pending` entry with its terminal record (`Done` / `Failed`) and flagging keys
+    /// touched by orphaned `Pending` entries whose origin cannot be proven safely as `ambiguous`.
+    fn actuation_originals(
+        &self,
+        device: &str,
+        profile: u8,
+        current: &HashMap<u8, ActuationThreshold>,
+    ) -> ActuationOriginals {
+        let mut out = ActuationOriginals::default();
+        let Some(path) = self.path.as_ref() else { return out };
+        let Ok(f) = std::fs::File::open(path) else { return out };
+        let entries: Vec<JournalEntry> = std::io::BufReader::new(f)
+            .lines()
+            .map_while(|l| l.ok())
+            .filter_map(|l| serde_json::from_str::<JournalEntry>(&l).ok())
+            .filter(|e| e.device == device && e.cmd == "actuation" && e.profile == Some(profile))
+            .collect();
+
+        // Pair each Pending entry with its terminal Done/Failed entry.
+        enum Pairing<'a> {
+            Done,
+            Failed(&'a JournalEntry),
+            Orphan,
+        }
+        let mut pendings: Vec<(usize, &JournalEntry, BTreeMap<u8, ActuationThreshold>, Pairing<'_>)> = vec![];
+        for (i, e) in entries.iter().enumerate() {
+            if e.state != State::Pending {
+                continue;
+            }
+            let before = parse_actuation_map(&e.before);
+            let terminal = match &e.batch_id {
+                Some(bid) => entries
+                    .iter()
+                    .skip(i + 1)
+                    .find(|t| t.state != State::Pending && t.batch_id.as_deref() == Some(bid.as_str())),
+                None => entries.get(i + 1).filter(|t| t.state != State::Pending),
+            };
+            let pairing = match terminal {
+                Some(t) if t.state == State::Done => Pairing::Done,
+                Some(t) => Pairing::Failed(t),
+                None => Pairing::Orphan,
+            };
+            pendings.push((i, e, before, pairing));
+        }
+
+        // Keys touched by a paired write (Done, or Failed with applied/unknown).
+        let touched_keys = |before: &BTreeMap<u8, ActuationThreshold>, pairing: &Pairing<'_>| -> HashSet<u8> {
+            match pairing {
+                Pairing::Done => before.keys().copied().collect(),
+                Pairing::Failed(t) => {
+                    let parsed = serde_json::from_str::<ActuationBatchOutcome>(&t.after).unwrap_or_default();
+                    parsed.applied.into_iter().chain(parsed.unknown).collect()
+                }
+                Pairing::Orphan => HashSet::new(),
+            }
+        };
+
+        let paired_touches: Vec<HashSet<u8>> =
+            pendings.iter().map(|(_, _, before, pairing)| touched_keys(before, pairing)).collect();
+
+        for (p_idx, (_, _, before, pairing)) in pendings.iter().enumerate() {
+            match pairing {
+                Pairing::Done | Pairing::Failed(_) => {
+                    for &k in &paired_touches[p_idx] {
+                        if !out.ambiguous.contains(&k) {
+                            if let Some(&orig) = before.get(&k) {
+                                out.originals.entry(k).or_insert(orig);
+                            }
+                        }
+                    }
+                }
+                Pairing::Orphan => {
+                    for (&k, &orig) in before {
+                        let later_touched = paired_touches[p_idx + 1..].iter().any(|s| s.contains(&k));
+                        if !later_touched && current.get(&k) == Some(&orig) {
+                            // Unchanged and never written afterwards: treat crash-before-send as harmless.
+                            continue;
+                        }
+                        // Cannot tell whether crash happened before or after HID delivery.
+                        out.originals.remove(&k);
+                        out.ambiguous.insert(k);
+                    }
+                }
+            }
+        }
+        out
+    }
 }
 
 fn not_supported(def: &DeviceDef, what: &str) -> anyhow::Error {
@@ -153,15 +295,19 @@ fn not_supported(def: &DeviceDef, what: &str) -> anyhow::Error {
 
 /// The onboard profile a command names, if it names one.
 fn profile_of(cmd: &Command) -> Option<u8> {
-    Some(match cmd {
-        Command::KeymapGet(a) => a.profile,
-        Command::KeymapSet(a) => a.profile,
-        Command::KeymapReset(a) => a.profile,
-        Command::KeymapDump(a) => a.profile,
-        Command::DialGet(a) => a.profile,
-        Command::DialSet(a) => a.profile,
-        _ => return None,
-    })
+    match cmd {
+        Command::KeymapGet(a) => Some(a.profile),
+        Command::KeymapSet(a) => Some(a.profile),
+        Command::KeymapReset(a) => Some(a.profile),
+        Command::KeymapDump(a) => Some(a.profile),
+        Command::DialGet(a) => Some(a.profile),
+        Command::DialSet(a) => Some(a.profile),
+        Command::ActuationDump(a) => a.profile,
+        Command::ActuationGet(a) => a.profile,
+        Command::ActuationSet(a) => Some(a.profile),
+        Command::ActuationReset(a) => Some(a.profile),
+        _ => None,
+    }
 }
 
 /// Run one device-level command. `checks` is the device's check cache for this connection.
@@ -319,6 +465,14 @@ pub fn run(
         Command::PowerSet(a) => set_power(t, def, tid, a, journal),
         Command::ScrollGet => Ok(Outcome::value(ipc::raw(&read_scroll(t, def, tid)))),
         Command::ScrollSet(a) => set_scroll(t, def, tid, a, journal),
+        Command::ActuationDump(a) => actuation_dump(t, def, tid, a.profile, journal),
+        Command::ActuationGet(a) => actuation_get(t, def, tid, &a.key, a.profile, journal),
+        Command::ActuationSet(a) => {
+            actuation_write(t, def, tid, a.profile, a.all, &a.keys, Some(a.tenths), journal, cmd.name())
+        }
+        Command::ActuationReset(a) => {
+            actuation_write(t, def, tid, a.profile, a.all, &a.keys, None, journal, cmd.name())
+        }
         Command::InfoGet => {
             if checks.details.is_none() {
                 let d = read_details(t, def, tid);
@@ -669,6 +823,463 @@ fn send_journalled(
         applied.push(label);
     }
     Ok(labels)
+}
+
+fn actuation_of(def: &DeviceDef) -> Result<&ActuationDef> {
+    def.actuation.as_ref().ok_or_else(|| not_supported(def, "actuation"))
+}
+
+fn read_profile_context(t: &mut dyn Transport, tid: u8) -> Result<(Vec<u8>, Option<u8>)> {
+    let ids = profile::parse_ids(&query_read(t, &profile::get_ids(tid))?);
+    if ids.is_empty() {
+        bail!("profile list (05/81) returned no profiles");
+    }
+    let active = query_read(t, &profile::get_active(tid))
+        .ok()
+        .and_then(|r| profile::parse_byte_checked(&r))
+        .filter(|a| ids.contains(a));
+    Ok((ids, active))
+}
+
+fn read_thresholds_batched(
+    t: &mut dyn Transport,
+    tid: u8,
+    profile: u8,
+    key_ids: &[u8],
+) -> Result<HashMap<u8, ActuationThreshold>> {
+    let mut out = HashMap::with_capacity(key_ids.len());
+    for batch in key_ids.chunks(actuation::MAX_BATCH) {
+        let reply = query_read(t, &actuation::get_v3(tid, profile, batch)?)?;
+        for kt in actuation::parse_v3_reply(&reply, profile, batch)? {
+            out.insert(kt.key, kt.threshold);
+        }
+    }
+    Ok(out)
+}
+
+fn build_key_actuation(
+    profile: u8,
+    k: &KeyDef,
+    threshold: ActuationThreshold,
+    orig: &ActuationOriginals,
+) -> KeyActuation {
+    let ambiguous_original = orig.ambiguous.contains(&k.id);
+    let original = if ambiguous_original { None } else { orig.originals.get(&k.id).copied() };
+    KeyActuation {
+        profile,
+        key: k.id,
+        name: k.name.clone(),
+        led: k.led.clone(),
+        threshold,
+        press_tenths: actuation::raw_to_tenths(threshold.press_raw),
+        release_tenths: actuation::raw_to_tenths(threshold.release_raw),
+        has_original: original.is_some(),
+        original_press_tenths: original.map(|o| actuation::raw_to_tenths(o.press_raw)),
+        ambiguous_original,
+    }
+}
+
+fn actuation_dump(
+    t: &mut dyn Transport,
+    def: &DeviceDef,
+    tid: u8,
+    requested_profile: Option<u8>,
+    journal: &Journal,
+) -> Result<Outcome> {
+    let _ = actuation_of(def)?;
+    let roster = def.actuation_keys();
+    let (profiles, active_profile) = read_profile_context(t, tid)?;
+    let profile = match requested_profile {
+        Some(p) if profiles.contains(&p) => p,
+        Some(p) => bail!("profile {p} is not present on {} (available: {:?})", def.name, profiles),
+        None => active_profile.ok_or_else(|| {
+            anyhow!("could not determine active profile on {}; pass --profile N (available: {:?})", def.name, profiles)
+        })?,
+    };
+    let ids: Vec<u8> = roster.iter().map(|k| k.id).collect();
+    let current = read_thresholds_batched(t, tid, profile, &ids)?;
+    let orig = journal.actuation_originals(&def.id, profile, &current);
+    let keys: Vec<KeyActuation> = roster
+        .iter()
+        .filter_map(|k| current.get(&k.id).map(|&th| build_key_actuation(profile, k, th, &orig)))
+        .collect();
+    Ok(Outcome::value(ipc::raw(&ActuationDump { profile, active_profile, profiles, keys })))
+}
+
+fn actuation_get(
+    t: &mut dyn Transport,
+    def: &DeviceDef,
+    tid: u8,
+    key_query: &str,
+    requested_profile: Option<u8>,
+    journal: &Journal,
+) -> Result<Outcome> {
+    let _ = actuation_of(def)?;
+    let key = def
+        .find_actuation_key(key_query)
+        .ok_or_else(|| anyhow!("{} has no actuation key \"{key_query}\"", def.name))?;
+    let (profiles, active_profile) = read_profile_context(t, tid)?;
+    let profile = match requested_profile {
+        Some(p) if profiles.contains(&p) => p,
+        Some(p) => bail!("profile {p} is not present on {} (available: {:?})", def.name, profiles),
+        None => active_profile.ok_or_else(|| {
+            anyhow!("could not determine active profile on {}; pass --profile N (available: {:?})", def.name, profiles)
+        })?,
+    };
+    let current = read_thresholds_batched(t, tid, profile, &[key.id])?;
+    let th = *current.get(&key.id).ok_or_else(|| anyhow!("missing actuation reading for {}", key.name))?;
+    let orig = journal.actuation_originals(&def.id, profile, &current);
+    Ok(Outcome::value(ipc::raw(&build_key_actuation(profile, &key, th, &orig))))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn actuation_write(
+    t: &mut dyn Transport,
+    def: &DeviceDef,
+    tid: u8,
+    profile: u8,
+    all: bool,
+    key_queries: &[String],
+    target_tenths: Option<u8>,
+    journal: &Journal,
+    cmd_name: &str,
+) -> Result<Outcome> {
+    let act_def = actuation_of(def)?;
+    if all && !key_queries.is_empty() {
+        bail!("specify either all=true or a list of keys, not both");
+    }
+    if !all && key_queries.is_empty() {
+        bail!("specify either all=true or at least one key");
+    }
+    if let Some(tenths) = target_tenths {
+        if !(actuation::MIN_TENTHS..=act_def.max_tenths).contains(&tenths) {
+            bail!(
+                "actuation point {} is outside {}..={} for {}",
+                actuation::format_mm(tenths),
+                actuation::format_mm(actuation::MIN_TENTHS),
+                actuation::format_mm(act_def.max_tenths),
+                def.name
+            );
+        }
+    }
+    let (profiles, _) = read_profile_context(t, tid)?;
+    if !profiles.contains(&profile) {
+        bail!("profile {profile} is not present on {} (available: {:?})", def.name, profiles);
+    }
+    if profiles.len() > 1 && !act_def.multi_profile_verified {
+        bail!(
+            "{} has {} onboard profiles and inactive-slot isolation is not yet verified on this model; refusing actuation write",
+            def.name,
+            profiles.len()
+        );
+    }
+
+    let roster = def.actuation_keys();
+    let targets: Vec<KeyDef> = if all {
+        roster.clone()
+    } else {
+        let mut wanted_ids = HashSet::new();
+        for q in key_queries {
+            let k = def.find_actuation_key(q).ok_or_else(|| anyhow!("{} has no actuation key \"{q}\"", def.name))?;
+            wanted_ids.insert(k.id);
+        }
+        roster.iter().filter(|k| wanted_ids.contains(&k.id)).cloned().collect()
+    };
+    let target_ids: Vec<u8> = targets.iter().map(|k| k.id).collect();
+    let before_map = read_thresholds_batched(t, tid, profile, &target_ids)?;
+    let orig = journal.actuation_originals(&def.id, profile, &before_map);
+    let before_rows: Vec<KeyActuation> =
+        targets.iter().map(|k| build_key_actuation(profile, k, before_map[&k.id], &orig)).collect();
+
+    let mut changes: Vec<KeyThreshold> = vec![];
+    let mut unchanged_keys: Vec<u8> = vec![];
+    let mut skipped_keys: Vec<u8> = vec![];
+
+    match target_tenths {
+        Some(tenths) => {
+            let press_raw = actuation::tenths_to_raw(tenths);
+            for k in &targets {
+                let cur = before_map[&k.id];
+                let release_raw = actuation::next_release(cur, press_raw, act_def.release_delta)?;
+                let want = ActuationThreshold { release_raw, press_raw };
+                if cur == want {
+                    unchanged_keys.push(k.id);
+                } else {
+                    changes.push(KeyThreshold { key: k.id, threshold: want });
+                }
+            }
+        }
+        None => {
+            if !all {
+                let amb: Vec<&str> =
+                    targets.iter().filter(|k| orig.ambiguous.contains(&k.id)).map(|k| k.name.as_str()).collect();
+                if !amb.is_empty() {
+                    bail!(
+                        "automatic restore is blocked for {} because an earlier actuation write ended ambiguously",
+                        amb.join(", ")
+                    );
+                }
+            }
+            for k in &targets {
+                let cur = before_map[&k.id];
+                match orig.originals.get(&k.id).copied() {
+                    Some(want) if !orig.ambiguous.contains(&k.id) => {
+                        if cur == want {
+                            unchanged_keys.push(k.id);
+                        } else {
+                            changes.push(KeyThreshold { key: k.id, threshold: want });
+                        }
+                    }
+                    _ => skipped_keys.push(k.id),
+                }
+            }
+            if all && changes.is_empty() && unchanged_keys.is_empty() && !orig.ambiguous.is_empty() {
+                bail!("automatic restore is blocked because earlier actuation writes ended ambiguously");
+            }
+        }
+    }
+
+    if changes.is_empty() {
+        let r = ActuationWriteResult {
+            profile,
+            before: before_rows.clone(),
+            after: before_rows,
+            applied_keys: vec![],
+            unchanged_keys,
+            skipped_keys,
+            unknown_keys: vec![],
+            verified: true,
+            unchanged: true,
+            partial_error: None,
+        };
+        return Ok(Outcome::value(ipc::raw(&r)));
+    }
+
+    let before_by_id: HashMap<u8, ActuationThreshold> = before_map.clone();
+    let mut applied_keys: Vec<u8> = vec![];
+    let mut unknown_keys: Vec<u8> = vec![];
+    let mut partial_error: Option<String> = None;
+    let batches: Vec<&[KeyThreshold]> = changes.chunks(actuation::MAX_BATCH).collect();
+    let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
+
+    for (idx, batch) in batches.iter().enumerate() {
+        let batch_ids: Vec<u8> = batch.iter().map(|e| e.key).collect();
+        let batch_before: Vec<KeyThreshold> =
+            batch.iter().map(|e| KeyThreshold { key: e.key, threshold: before_by_id[&e.key] }).collect();
+        let batch_id = format!("{stamp}-{}-{idx}", std::process::id());
+        let mut entry = JournalEntry::new(def, "actuation");
+        entry.profile = Some(profile);
+        entry.batch_id = Some(batch_id);
+        entry.before = format_actuation_map(&batch_before);
+        entry.after = format_actuation_map(batch);
+
+        if let Err(je) = journal.record_strict(&entry, State::Pending) {
+            if idx == 0 {
+                return Err(je);
+            }
+            for rem in &batches[idx..] {
+                unchanged_keys.extend(rem.iter().map(|e| e.key));
+            }
+            partial_error = Some(format!("journal backup failed before batch {}: {je:#}", idx + 1));
+            break;
+        }
+
+        let report = actuation::set_v3(tid, profile, batch)?;
+        let send_res = t.query_once(&report);
+        match send_res {
+            Err(QueryOnceError::BeforeSend(e)) => {
+                let outcome = ActuationBatchOutcome {
+                    applied: vec![],
+                    unchanged: batch_ids.clone(),
+                    unknown: vec![],
+                    error: Some(format!("{e:#}")),
+                };
+                journal.record(
+                    &JournalEntry { after: serde_json::to_string(&outcome).unwrap_or_default(), ..entry },
+                    State::Failed,
+                );
+                if idx == 0 {
+                    return Err(e);
+                }
+                for rem in &batches[idx..] {
+                    unchanged_keys.extend(rem.iter().map(|e| e.key));
+                }
+                partial_error = Some(format!("batch {} failed before sending: {e:#}", idx + 1));
+                break;
+            }
+            Err(QueryOnceError::AfterSend(e)) => {
+                let (b_app, b_unch, b_unk) = classify_batch_after_error(t, tid, profile, batch, &before_by_id);
+                let outcome = ActuationBatchOutcome {
+                    applied: b_app.clone(),
+                    unchanged: b_unch.clone(),
+                    unknown: b_unk.clone(),
+                    error: Some(format!("{e:#}")),
+                };
+                journal.record(
+                    &JournalEntry { after: serde_json::to_string(&outcome).unwrap_or_default(), ..entry },
+                    State::Failed,
+                );
+                applied_keys.extend(b_app);
+                unchanged_keys.extend(b_unch);
+                unknown_keys.extend(b_unk);
+                for rem in &batches[idx + 1..] {
+                    unchanged_keys.extend(rem.iter().map(|e| e.key));
+                }
+                partial_error = Some(format!("batch {} write outcome uncertain: {e:#}", idx + 1));
+                break;
+            }
+            Ok(reply) => {
+                if let Err(echo_err) = actuation::parse_v3_set_reply(&reply, profile, batch) {
+                    let (b_app, b_unch, b_unk) = classify_batch_after_error(t, tid, profile, batch, &before_by_id);
+                    let outcome = ActuationBatchOutcome {
+                        applied: b_app.clone(),
+                        unchanged: b_unch.clone(),
+                        unknown: b_unk.clone(),
+                        error: Some(format!("{echo_err:#}")),
+                    };
+                    journal.record(
+                        &JournalEntry { after: serde_json::to_string(&outcome).unwrap_or_default(), ..entry },
+                        State::Failed,
+                    );
+                    applied_keys.extend(b_app);
+                    unchanged_keys.extend(b_unch);
+                    unknown_keys.extend(b_unk);
+                    for rem in &batches[idx + 1..] {
+                        unchanged_keys.extend(rem.iter().map(|e| e.key));
+                    }
+                    partial_error = Some(format!("batch {} ACK verification failed: {echo_err:#}", idx + 1));
+                    break;
+                }
+                match read_thresholds_batched(t, tid, profile, &batch_ids) {
+                    Ok(rb) => {
+                        let mut b_app = vec![];
+                        let mut b_unch = vec![];
+                        let mut b_unk = vec![];
+                        for e in *batch {
+                            match rb.get(&e.key).copied() {
+                                Some(got) if got == e.threshold => b_app.push(e.key),
+                                Some(got) if got == before_by_id[&e.key] => b_unch.push(e.key),
+                                _ => b_unk.push(e.key),
+                            }
+                        }
+                        if b_app.len() == batch.len() {
+                            let done_entries: Vec<KeyThreshold> =
+                                batch.iter().map(|e| KeyThreshold { key: e.key, threshold: rb[&e.key] }).collect();
+                            journal.record(
+                                &JournalEntry { after: format_actuation_map(&done_entries), ..entry },
+                                State::Done,
+                            );
+                            applied_keys.extend(b_app);
+                        } else {
+                            let msg = format!(
+                                "batch {} read-back mismatch ({} applied, {} unchanged, {} unknown)",
+                                idx + 1,
+                                b_app.len(),
+                                b_unch.len(),
+                                b_unk.len()
+                            );
+                            let outcome = ActuationBatchOutcome {
+                                applied: b_app.clone(),
+                                unchanged: b_unch.clone(),
+                                unknown: b_unk.clone(),
+                                error: Some(msg.clone()),
+                            };
+                            journal.record(
+                                &JournalEntry { after: serde_json::to_string(&outcome).unwrap_or_default(), ..entry },
+                                State::Failed,
+                            );
+                            applied_keys.extend(b_app);
+                            unchanged_keys.extend(b_unch);
+                            unknown_keys.extend(b_unk);
+                            for rem in &batches[idx + 1..] {
+                                unchanged_keys.extend(rem.iter().map(|e| e.key));
+                            }
+                            partial_error = Some(msg);
+                            break;
+                        }
+                    }
+                    Err(re) => {
+                        let outcome = ActuationBatchOutcome {
+                            applied: vec![],
+                            unchanged: vec![],
+                            unknown: batch_ids.clone(),
+                            error: Some(format!("read-back failed: {re:#}")),
+                        };
+                        journal.record(
+                            &JournalEntry { after: serde_json::to_string(&outcome).unwrap_or_default(), ..entry },
+                            State::Failed,
+                        );
+                        unknown_keys.extend(batch_ids);
+                        for rem in &batches[idx + 1..] {
+                            unchanged_keys.extend(rem.iter().map(|e| e.key));
+                        }
+                        partial_error = Some(format!("batch {} read-back failed: {re:#}", idx + 1));
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
+    let verified = partial_error.is_none();
+    let final_map = read_thresholds_batched(t, tid, profile, &target_ids).unwrap_or_else(|_| before_map.clone());
+    let final_orig = journal.actuation_originals(&def.id, profile, &final_map);
+    let after_rows: Vec<KeyActuation> = targets
+        .iter()
+        .filter_map(|k| final_map.get(&k.id).map(|&th| build_key_actuation(profile, k, th, &final_orig)))
+        .collect();
+    let log_line = if let Some(err) = &partial_error {
+        format!(
+            "ONBOARD WRITE PARTIAL/FAILED {} ({cmd_name}): profile {profile}, {} applied, {} unchanged, {} unknown ({err})",
+            def.id,
+            applied_keys.len(),
+            unchanged_keys.len(),
+            unknown_keys.len()
+        )
+    } else {
+        format!(
+            "ONBOARD WRITE {} ({cmd_name}): profile {profile}, {} key(s) updated (verified true)",
+            def.id,
+            applied_keys.len()
+        )
+    };
+    let res = ActuationWriteResult {
+        profile,
+        before: before_rows,
+        after: after_rows,
+        applied_keys,
+        unchanged_keys,
+        skipped_keys,
+        unknown_keys,
+        verified,
+        unchanged: false,
+        partial_error,
+    };
+    Ok(Outcome { result: ipc::raw(&res), lighting: Lighting::Unchanged, log: vec![log_line] })
+}
+
+fn classify_batch_after_error(
+    t: &mut dyn Transport,
+    tid: u8,
+    profile: u8,
+    batch: &[KeyThreshold],
+    before_by_id: &HashMap<u8, ActuationThreshold>,
+) -> (Vec<u8>, Vec<u8>, Vec<u8>) {
+    let ids: Vec<u8> = batch.iter().map(|e| e.key).collect();
+    let Ok(rb) = read_thresholds_batched(t, tid, profile, &ids) else {
+        return (vec![], vec![], ids);
+    };
+    let mut applied = vec![];
+    let mut unchanged = vec![];
+    let mut unknown = vec![];
+    for e in batch {
+        match rb.get(&e.key).copied() {
+            Some(got) if got == e.threshold => applied.push(e.key),
+            Some(got) if got == before_by_id[&e.key] => unchanged.push(e.key),
+            _ => unknown.push(e.key),
+        }
+    }
+    (applied, unchanged, unknown)
 }
 
 /// Read `0F/80` regions and `0F/81` effects for each (read-only).
@@ -1113,7 +1724,7 @@ mod tests {
     #[test]
     fn read_paths_send_only_get_reports() {
         let j = Journal { path: None };
-        for def in [kb(), mouse(), crate::fake::deathadder()] {
+        for def in [kb(), mouse(), crate::fake::deathadder(), huntsman()] {
             let mut dev = FakeDevice::for_def(&def);
             let mut checks = Checks::new(&def);
             for c in [
@@ -1126,6 +1737,8 @@ mod tests {
                 cmd("performance.get", json!({})),
                 cmd("power.get", json!({})),
                 cmd("scroll.get", json!({})),
+                cmd("actuation.dump", json!({})),
+                cmd("actuation.get", json!({"key": "A"})),
                 cmd("info.get", json!({})),
             ] {
                 let _ = run(&mut dev, &def, 0x1F, &c, &j, &mut checks);
@@ -1228,20 +1841,30 @@ mod tests {
     #[test]
     fn profiles_out_of_range_are_refused_before_any_io() {
         let def = kb();
+        let hm = huntsman();
         let mut dev = FakeDevice::keyboard();
         let j = Journal { path: None };
-        for p in [0, 6, 255] {
+        for p in [0, 7, 255] {
             let e = go(&mut dev, &def, 0x1F, &cmd("keymap.get", json!({"key": "P", "profile": p})), &j).unwrap_err();
-            assert!(e.to_string().contains("profiles are 1 to 5"), "{e}");
+            assert!(e.to_string().contains("profiles are 1 to 6"), "{e}");
             let set = cmd("dial.set", json!({"mode": "ZOOM", "profile": p, "write": true}));
             assert!(go(&mut dev, &def, 0x1F, &set, &j).is_err());
+            for act_cmd in [
+                cmd("actuation.dump", json!({"profile": p})),
+                cmd("actuation.get", json!({"key": "A", "profile": p})),
+                cmd("actuation.set", json!({"profile": p, "all": true, "tenths": 12, "write": true})),
+                cmd("actuation.reset", json!({"profile": p, "all": true, "write": true})),
+            ] {
+                let e = go(&mut dev, &hm, 0x1F, &act_cmd, &j).unwrap_err();
+                assert!(e.to_string().contains("profiles are 1 to 6"), "{e}");
+            }
         }
         assert!(dev.sent().is_empty());
     }
 
     #[test]
     fn saving_an_effect_on_an_unconfirmed_device_waits_for_its_check() {
-        // an experimental keyboard whose regions the fake answers do not add up to its matrix
+        // an experimental keyboard whose regions do not add up to its matrix
         let def = builtin()
             .into_iter()
             .find(|d| {
@@ -1249,6 +1872,7 @@ mod tests {
             })
             .unwrap();
         let mut dev = FakeDevice::for_def(&def);
+        dev.set_regions(vec![1, 25, 3, 1, 1]);
         let j = Journal { path: None };
         let mut checks = Checks::new(&def);
         let effect = "spectrum";
@@ -1396,5 +2020,311 @@ mod tests {
         .unwrap();
         assert_eq!(r.after.function.to_string(), "button 4");
         let _ = std::fs::remove_file(path);
+    }
+
+    fn huntsman() -> DeviceDef {
+        builtin().into_iter().find(|d| d.id == crate::fake::HUNTSMAN_ID).unwrap()
+    }
+
+    #[test]
+    fn actuation_dump_get_set_reset_roundtrip() {
+        let def = huntsman();
+        let mut dev = FakeDevice::for_def(&def);
+        let (j, path) = journal();
+        let mut checks = Checks::new(&def);
+
+        // Dump reads all 83 keys on active profile 3
+        let d: ActuationDump =
+            from_raw(run(&mut dev, &def, 0x1F, &cmd("actuation.dump", json!({})), &j, &mut checks).unwrap().result)
+                .unwrap();
+        assert_eq!((d.profile, d.active_profile, d.profiles.len(), d.keys.len()), (3, Some(3), 6, 83));
+        assert!(d.keys.iter().any(|k| k.key == 127 && k.name == "LEFT_GUI"));
+        assert!(dev.writes().is_empty());
+
+        // Set 0.1 mm on INSERT (75) -> exact (1382, 1638) using release_delta = 256
+        let out = run(
+            &mut dev,
+            &def,
+            0x1F,
+            &cmd("actuation.set", json!({"profile": 3, "keys": ["INSERT"], "tenths": 1, "write": true})),
+            &j,
+            &mut checks,
+        )
+        .unwrap();
+        let r: ActuationWriteResult = from_raw(out.result).unwrap();
+        assert!(r.verified && !r.unchanged && r.partial_error.is_none());
+        assert_eq!(r.after[0].threshold, ActuationThreshold { release_raw: 1382, press_raw: 1638 });
+        assert!(out.log[0].contains("ONBOARD WRITE"));
+
+        // Set 1.5 mm across >15 keys (multi-batch, 17 keys including INSERT and LEFT_GUI)
+        let batch_keys: Vec<&str> = d.keys.iter().take(17).map(|k| k.name.as_str()).collect();
+        let out2 = run(
+            &mut dev,
+            &def,
+            0x1F,
+            &cmd("actuation.set", json!({"profile": 3, "keys": batch_keys, "tenths": 15, "write": true})),
+            &j,
+            &mut checks,
+        )
+        .unwrap();
+        let r2: ActuationWriteResult = from_raw(out2.result).unwrap();
+        assert!(r2.verified && r2.applied_keys.len() == 17);
+
+        // Reset --all only restores journaled keys (18 keys: 17 + INSERT) and skips the untouched 65 keys
+        let out3 = run(
+            &mut dev,
+            &def,
+            0x1F,
+            &cmd("actuation.reset", json!({"profile": 3, "all": true, "write": true})),
+            &j,
+            &mut checks,
+        )
+        .unwrap();
+        let r3: ActuationWriteResult = from_raw(out3.result).unwrap();
+        assert!(r3.verified);
+        assert_eq!(r3.applied_keys.len(), 18);
+        assert_eq!(r3.skipped_keys.len(), 65);
+        assert!(r3.after.iter().all(|k| k.threshold == ActuationThreshold { release_raw: 18018, press_raw: 19656 }));
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn actuation_before_send_batch1_returns_err_and_closes_pending() {
+        let def = huntsman();
+        let mut dev = FakeDevice::for_def(&def);
+        dev.fail_write_after(0, crate::fake::FakeWriteFail::BeforeSend);
+        let (j, path) = journal();
+        let mut checks = Checks::new(&def);
+        let err = run(
+            &mut dev,
+            &def,
+            0x1F,
+            &cmd("actuation.set", json!({"profile": 3, "keys": ["A"], "tenths": 15, "write": true})),
+            &j,
+            &mut checks,
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains("lock busy"), "{err}");
+        let lines: Vec<JournalEntry> =
+            std::fs::read_to_string(&path).unwrap().lines().map(|l| serde_json::from_str(l).unwrap()).collect();
+        assert_eq!(lines.len(), 2);
+        assert_eq!((lines[0].state, lines[1].state), (State::Pending, State::Failed));
+        assert_eq!(lines[0].batch_id, lines[1].batch_id);
+        let parsed: ActuationBatchOutcome = serde_json::from_str(&lines[1].after).unwrap();
+        assert_eq!(parsed.unchanged, vec![31]);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn actuation_before_send_batch2_returns_partial_and_closes_pending() {
+        let def = huntsman();
+        let mut dev = FakeDevice::for_def(&def);
+        dev.fail_write_after(1, crate::fake::FakeWriteFail::BeforeSend);
+        let (j, path) = journal();
+        let mut checks = Checks::new(&def);
+        let keys: Vec<String> = def.actuation_keys().into_iter().take(17).map(|k| k.name).collect();
+        let out = run(
+            &mut dev,
+            &def,
+            0x1F,
+            &cmd("actuation.set", json!({"profile": 3, "keys": keys, "tenths": 15, "write": true})),
+            &j,
+            &mut checks,
+        )
+        .unwrap();
+        let r: ActuationWriteResult = from_raw(out.result).unwrap();
+        assert!(!r.verified && r.partial_error.is_some());
+        assert_eq!(r.applied_keys.len(), 15);
+        assert_eq!(r.unchanged_keys.len(), 2);
+        assert!(out.log[0].contains("PARTIAL/FAILED"));
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn actuation_after_send_and_mismatch_stop_remaining_batches() {
+        let def = huntsman();
+        let mut checks = Checks::new(&def);
+        let keys: Vec<String> = def.actuation_keys().into_iter().take(20).map(|k| k.name).collect();
+
+        // AfterSend on batch 1 (applied before ACK read timeout -> reconciled as applied, batch 2 untouched)
+        let mut dev = FakeDevice::for_def(&def);
+        dev.fail_write_after(0, crate::fake::FakeWriteFail::AfterSend);
+        let (j, path) = journal();
+        let out = run(
+            &mut dev,
+            &def,
+            0x1F,
+            &cmd("actuation.set", json!({"profile": 3, "keys": keys, "tenths": 15, "write": true})),
+            &j,
+            &mut checks,
+        )
+        .unwrap();
+        let r: ActuationWriteResult = from_raw(out.result).unwrap();
+        assert!(!r.verified && r.partial_error.is_some());
+        assert_eq!(r.applied_keys.len(), 15);
+        assert_eq!(r.unchanged_keys.len(), 5);
+        let _ = std::fs::remove_file(path);
+
+        // CorruptEcho on batch 1 stops batch 2
+        let mut dev2 = FakeDevice::for_def(&def);
+        dev2.fail_write_after(0, crate::fake::FakeWriteFail::CorruptEcho);
+        let (j2, path2) = journal();
+        let out2 = run(
+            &mut dev2,
+            &def,
+            0x1F,
+            &cmd("actuation.set", json!({"profile": 3, "keys": keys, "tenths": 15, "write": true})),
+            &j2,
+            &mut checks,
+        )
+        .unwrap();
+        let r2: ActuationWriteResult = from_raw(out2.result).unwrap();
+        assert!(!r2.verified && r2.partial_error.is_some());
+        assert_eq!(r2.unchanged_keys.len(), 5);
+        let _ = std::fs::remove_file(path2);
+
+        // Read-back failure after batch 1 leaves batch 1 unknown and stops batch 2
+        let mut dev3 = FakeDevice::for_def(&def);
+        dev3.fail_read_after_writes(1);
+        let (j3, path3) = journal();
+        let out3 = run(
+            &mut dev3,
+            &def,
+            0x1F,
+            &cmd("actuation.set", json!({"profile": 3, "keys": keys, "tenths": 15, "write": true})),
+            &j3,
+            &mut checks,
+        )
+        .unwrap();
+        let r3: ActuationWriteResult = from_raw(out3.result).unwrap();
+        assert!(!r3.verified && r3.unknown_keys.len() == 15 && r3.unchanged_keys.len() == 5);
+        let _ = std::fs::remove_file(path3);
+    }
+
+    #[test]
+    fn actuation_orphan_reconciliation_blocks_ambiguous_keys_only() {
+        let def = huntsman();
+        let mut dev = FakeDevice::for_def(&def);
+        let (j, path) = journal();
+        let mut checks = Checks::new(&def);
+
+        // History 1: crash before HID send on key 75 (INSERT) with no later write and unchanged current value -> harmless
+        let orphan_ok = JournalEntry {
+            t: 1,
+            device: def.id.clone(),
+            cmd: "actuation".into(),
+            state: State::Pending,
+            profile: Some(3),
+            key: None,
+            layer: None,
+            batch_id: Some("b-orphan-1".into()),
+            before: r#"{"75":[18018,19656]}"#.into(),
+            after: r#"{"75":[19656,21294]}"#.into(),
+        };
+        j.record_strict(&orphan_ok, State::Pending).unwrap();
+        let d: ActuationDump =
+            from_raw(run(&mut dev, &def, 0x1F, &cmd("actuation.dump", json!({})), &j, &mut checks).unwrap().result)
+                .unwrap();
+        let k75 = d.keys.iter().find(|k| k.key == 75).unwrap();
+        assert!(!k75.has_original && !k75.ambiguous_original);
+
+        // History 2: orphan on key 31 (A), followed by external change + later paired write on key 31,
+        // while key 32 (S) only has a clean paired write.
+        let orphan_a = JournalEntry {
+            batch_id: Some("b-orphan-a".into()),
+            before: r#"{"31":[18018,19656]}"#.into(),
+            after: r#"{"31":[19656,21294]}"#.into(),
+            ..orphan_ok.clone()
+        };
+        j.record_strict(&orphan_a, State::Pending).unwrap();
+        dev.set_actuation(3, 31, ActuationThreshold { release_raw: 21294, press_raw: 22932 });
+        run(
+            &mut dev,
+            &def,
+            0x1F,
+            &cmd("actuation.set", json!({"profile": 3, "keys": ["A", "S"], "tenths": 16, "write": true})),
+            &j,
+            &mut checks,
+        )
+        .unwrap();
+
+        let d2: ActuationDump =
+            from_raw(run(&mut dev, &def, 0x1F, &cmd("actuation.dump", json!({})), &j, &mut checks).unwrap().result)
+                .unwrap();
+        let ka = d2.keys.iter().find(|k| k.key == 31).unwrap();
+        let ks = d2.keys.iter().find(|k| k.key == 32).unwrap();
+        assert!(ka.ambiguous_original && !ka.has_original);
+        assert!(!ks.ambiguous_original && ks.has_original);
+
+        // Explicit restore of ambiguous key A is blocked
+        let e = run(
+            &mut dev,
+            &def,
+            0x1F,
+            &cmd("actuation.reset", json!({"profile": 3, "keys": ["A"], "write": true})),
+            &j,
+            &mut checks,
+        )
+        .unwrap_err();
+        assert!(e.to_string().contains("ambiguously"), "{e}");
+
+        // Restore --all skips ambiguous A and restores unaffected S cleanly
+        let r: ActuationWriteResult = from_raw(
+            run(
+                &mut dev,
+                &def,
+                0x1F,
+                &cmd("actuation.reset", json!({"profile": 3, "all": true, "write": true})),
+                &j,
+                &mut checks,
+            )
+            .unwrap()
+            .result,
+        )
+        .unwrap();
+        assert_eq!(r.applied_keys, vec![32]);
+        assert!(r.skipped_keys.contains(&31));
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn actuation_multi_slot_guard_blocks_unverified_device() {
+        let mut def = huntsman();
+        def.actuation.as_mut().unwrap().multi_profile_verified = false;
+        let mut dev = FakeDevice::for_def(&def);
+        let j = Journal { path: None };
+        let mut checks = Checks::new(&def);
+        let e = run(
+            &mut dev,
+            &def,
+            0x1F,
+            &cmd("actuation.set", json!({"profile": 3, "keys": ["A"], "tenths": 15, "write": true})),
+            &j,
+            &mut checks,
+        )
+        .unwrap_err();
+        assert!(e.to_string().contains("inactive-slot isolation"), "{e}");
+        assert!(dev.writes().is_empty());
+    }
+
+    #[test]
+    fn actuation_strict_journal_failure_aborts_before_send() {
+        let def = huntsman();
+        let mut dev = FakeDevice::for_def(&def);
+        // Point the journal at an existing directory so open_user_file fails.
+        let bad_path = std::env::temp_dir();
+        let j = Journal { path: Some(bad_path) };
+        let mut checks = Checks::new(&def);
+        let e = run(
+            &mut dev,
+            &def,
+            0x1F,
+            &cmd("actuation.set", json!({"profile": 3, "keys": ["A"], "tenths": 15, "write": true})),
+            &j,
+            &mut checks,
+        )
+        .unwrap_err();
+        assert!(e.to_string().contains("journal"), "{e}");
+        assert!(dev.writes().is_empty());
     }
 }
