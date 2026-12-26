@@ -12,8 +12,9 @@
 //! - First `u16 BE` is `release_raw` (`H`), second `u16 BE` is `press_raw` (`L`), strictly `0 < H < L`.
 //! - Scale: `1638` (`0x0666`) raw units per `0.1 mm`. On the low-profile `0x02E6` (`2.8 mm` rated travel),
 //!   `1.2 mm` is `19656` (`0x4CC8`) with factory release `18018` (`0x4662`, `delta = 1638`). Live typing
-//!   tests on fw `1.01` confirmed `0.4–2.7 mm` register normally, whereas `2.8 mm` (`45864`) never registers
-//!   even bottomed out, so `0x02E6` caps writes at `2.7 mm` (`max_tenths = 27`).
+//!   tests on fw `1.01` across `1.0u–6.25u` keys confirmed `0.1–2.7 mm` register and release cleanly
+//!   (`delta = 256` at `0.1 mm`), whereas `2.8 mm` (`45864`) never registers even bottomed out, so `0x02E6`
+//!   caps writes at `2.7 mm` (`max_tenths = 27`).
 //! - At `0.1 mm` (`press_raw = 1638`), firmware accepts `release_raw = 1382` (`delta = 256`) verbatim.
 
 use crate::features::keymap::KeyDef;

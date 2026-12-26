@@ -10,10 +10,11 @@ may change config and device-file formats; such changes are called out under **C
 ### Fixed
 
 - **Huntsman V3 Pro Low-profile TKL 8KHz (`0x02E6`) actuation ceiling.** Live typing tests on firmware
-  `1.01` showed `0.4–2.7 mm` register normally while `2.8 mm` (`45864`, full rated travel) never registers
-  keypresses even bottomed out. Writes on `0x02E6` now cap at `2.7 mm` (`max_tenths = 27`); read-only
-  checks still accept valid protocol values up to `4.0 mm`, and the Actuation page clamps out-of-range
-  readings into the writable range with a recovery note so affected boards stay dumpable and restorable.
+  `1.01` across `1.0u–6.25u` keys (including stabilized `Right Shift` and `Space`) showed `0.1–2.7 mm`
+  register and release cleanly while `2.8 mm` (`45864`, full rated travel) never registers keypresses even
+  bottomed out. Writes on `0x02E6` now cap at `2.7 mm` (`max_tenths = 27`); read-only checks still accept
+  valid protocol values up to `4.0 mm`, and the Actuation page clamps out-of-range readings into the
+  writable range with a recovery note so affected boards stay dumpable and restorable.
 
 ### Added
 

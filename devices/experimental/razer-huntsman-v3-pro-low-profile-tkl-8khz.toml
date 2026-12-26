@@ -4,10 +4,10 @@
 # report) and adapted from devices/experimental/razer-huntsman-v3-pro-tkl.toml (6x18 ANSI TKL matrix per
 # live 0F/80 reply). Live per-LED lighting, 4/4 read-only checks, and actuation point Gate 0/1 read/write
 # trials passed on 0x02E6 firmware 1.01 on 2026-12-25 (5-byte-strided 02/99 and 02/19, 6 profiles,
-# 1638/0.1 mm, 0.1 mm floor (1382, 1638), inactive profile isolation verified). Live single-key typing tests
-# confirmed 0.4-2.7 mm register normally, whereas 2.8 mm (45864, full rated travel) never registers even
-# bottomed out, so writes cap at 2.7 mm; physical LED column alignment and other onboard writes are not yet
-# confirmed.
+# 1638/0.1 mm, 0.1 mm floor (1382, 1638), inactive profile isolation verified). Live typing tests across
+# 1.0u-6.25u keys (], K, Right Alt, \, Right Shift, Space) confirmed 0.1-2.7 mm register and release cleanly,
+# whereas 2.8 mm (45864, full rated travel) never registers even bottomed out, so writes cap at 2.7 mm;
+# physical LED column alignment and other onboard writes are not yet confirmed.
 
 id = "razer-huntsman-v3-pro-low-profile-tkl-8khz"
 name = "Razer Huntsman V3 Pro Low-profile Tenkeyless 8KHz"
@@ -19,7 +19,7 @@ features = ["lighting", "hw_effects", "keymap", "profiles", "actuation"]
 [sources]
 openrazer = "Issue #2922 (1532:02E6 descriptor dump); layout mirrored from razer-huntsman-v3-pro-tkl"
 openrgb = "Adapted from RazerDevices.cpp huntsman_v3_pro_tkl_device (6x18 matrix per live 0F/80 reply)"
-hardware = "Gate 0/1 probes and single-key typing ceiling test (0.4-2.7 mm ok, 2.8 mm dead) on 0x02E6 fw 1.01 (2026-12-25)"
+hardware = "Gate 0/1 probes and 1.0u-6.25u typing range tests (0.1-2.7 mm ok, 2.8 mm dead) on 0x02E6 fw 1.01 (2026-12-25/26)"
 
 [[usb]]
 product_id = 0x02E6
