@@ -117,10 +117,6 @@ function stripDevicesFromLayers(layers: StudioLayer[], ids: string[], skip?: Stu
 	}
 }
 
-/**
- * Materialize (or locate) the zone layer for `t` strictly at edit time.
- * Returns `null` when `t` is the whole desk. Never touches `lights`/`keys` layers when editing device zones.
- */
 /** True when editing `t` can reuse an existing zone or fit within `MAX_STUDIO_LAYERS` after collapsing superseded device zones. */
 export function canEnsureZone(config: Config, t: Target): boolean {
 	if (t.kind === 'desk' || config.effect.kind !== 'studio' || zoneFor(config, t)) return true;
@@ -132,6 +128,10 @@ export function canEnsureZone(config: Config, t: Target): boolean {
 	return layers.length - removed < MAX_STUDIO_LAYERS;
 }
 
+/**
+ * Materialize (or locate) the zone layer for `t` strictly at edit time.
+ * Returns `null` when `t` is the whole desk. Never touches `lights`/`keys` layers when editing device zones.
+ */
 export function ensureZoneForEdit(config: Config, t: Target, name: (id: string) => string): StudioLayer | null {
 	if (t.kind === 'desk') return null;
 	if (config.effect.kind !== 'studio') {

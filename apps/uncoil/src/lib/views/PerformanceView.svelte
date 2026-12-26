@@ -70,6 +70,7 @@
 	const deviceLabel = $derived(shortName(device?.name ?? caps?.name ?? lastDeviceName) || 'mouse');
 
 	let lastSentDpi = '';
+	let liveRetryNonce = $state(0);
 	let hasLoaded = $state(false);
 
 	function adopt(p: PerformanceState, parts: { live?: boolean; stages?: boolean; poll?: boolean } = { live: true, stages: true, poll: true }) {
@@ -236,6 +237,7 @@
 	// ---- live DPI (`nostore`): sent ~120 ms after the last change, no confirm -----------------------------
 	onDestroy(() => clearTimeout(liveTimer));
 	$effect(() => {
+		void liveRetryNonce;
 		const x = dpiX;
 		const y = dpiY;
 		const id = deviceId;
@@ -328,6 +330,7 @@
 	function tryStage(s: Dpi) {
 		if (!canTryStage || !valid(s.x) || !valid(s.y)) return;
 		lastSentDpi = '';
+		liveRetryNonce++;
 		dpiX = s.x;
 		dpiY = s.y;
 		dpiLinked = s.x === s.y;

@@ -184,6 +184,7 @@
 	const current = $derived<LayerEffect | null>(shared && !shared.mixed ? shared.effect : null);
 	const targetKey = $derived(target.kind === 'devices' ? `devices:${[...target.ids].toSorted().join(',')}` : target.kind);
 	const customZone = $derived(zoned && hasCustomZone(config, target));
+	const targetBlocked = $derived(zoned && target.kind !== 'desk' && !canEnsureZone(config, target));
 	const lightsBlocked = $derived(zoned && !canEnsureZone(config, { kind: 'lights' }));
 	let zoneLimitNote = $state<string | null>(null);
 	$effect(() => {
@@ -742,10 +743,21 @@
 		sceneNotice = { warn: false, text: `Deleted “${scene.name}”`, canUndoDelete: true };
 	}
 
+	$effect(() => {
+		if (lastDeletedScene && scenes.some((s) => s.id === lastDeletedScene!.scene.id)) {
+			lastDeletedScene = null;
+			if (sceneNotice?.canUndoDelete) sceneNotice = null;
+		}
+	});
+
 	function undoDeleteScene() {
 		if (!lastDeletedScene) return;
 		const { scene, index } = lastDeletedScene;
 		lastDeletedScene = null;
+		if (scenes.some((s) => s.id === scene.id)) {
+			sceneNotice = null;
+			return;
+		}
 		if (scenes.length >= MAX_SCENES) {
 			sceneNotice = { warn: true, text: `Maximum of ${MAX_SCENES} scenes reached; couldn’t restore “${scene.name}”.` };
 			return;
@@ -1301,8 +1313,8 @@
 	{#snippet panel()}
 		{#key panelKey}
 			<div class="settings" in:fade={{ duration: ms(160) }}>
-				{#if zoneLimitNote}
-					<p class="note" role="status">{zoneLimitNote}</p>
+				{#if targetBlocked || zoneLimitNote}
+					<p class="note" role="status">{zoneLimitNote ?? 'Maximum of 64 layers reached. Open Studio to remove or combine layers first.'}</p>
 				{/if}
 				{#if !zoned}
 					<h2 class="section-title">Studio</h2>
@@ -1333,7 +1345,9 @@
 						<h2 class="section-title">{info?.label}</h2>
 						<p class="where">{where}</p>
 					</div>
-					<EffectSettings effect={editableEffect} {defaultWheelCenter} />
+					<div class="effect-wrap" class:blocked={targetBlocked} inert={targetBlocked}>
+						<EffectSettings effect={editableEffect} {defaultWheelCenter} />
+					</div>
 					{#if needsKeys}
 						<Toggle label="Simulate typing in the preview" bind:checked={preview.state.simulateTyping} />
 					{/if}
@@ -1984,5 +1998,8 @@
 	.divider {
 		height: 1px;
 		background: var(--color-seam);
+	}
+	.effect-wrap.blocked {
+		opacity: 0.45;
 	}
 </style>

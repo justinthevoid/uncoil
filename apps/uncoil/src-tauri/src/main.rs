@@ -858,6 +858,7 @@ fn install_macos_menu(app: &tauri::AppHandle) -> tauri::Result<()> {
             &PredefinedMenuItem::select_all(app, None)?,
         ],
     )?;
+    let view_menu = Submenu::with_items(app, "View", true, &[&PredefinedMenuItem::fullscreen(app, None)?])?;
     let window_menu = Submenu::with_items(
         app,
         "Window",
@@ -869,7 +870,7 @@ fn install_macos_menu(app: &tauri::AppHandle) -> tauri::Result<()> {
             &PredefinedMenuItem::close_window(app, None)?,
         ],
     )?;
-    let menu = Menu::with_items(app, &[&app_menu, &edit_menu, &window_menu])?;
+    let menu = Menu::with_items(app, &[&app_menu, &edit_menu, &view_menu, &window_menu])?;
     app.set_menu(menu)?;
     Ok(())
 }

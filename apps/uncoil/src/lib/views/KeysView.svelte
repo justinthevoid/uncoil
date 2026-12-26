@@ -423,7 +423,7 @@
 			if (entry?.kind === 'set') {
 				draft = parseSpec(entry.spec);
 			} else if (entry?.kind === 'reset') {
-				draft = parseSpec(resetTargetSpec(selected) ?? selected.function);
+				draft = parseSpec(entry.target ?? resetTargetSpec(selected) ?? selected.function);
 			} else {
 				draft = parseSpec(selected.function);
 			}
