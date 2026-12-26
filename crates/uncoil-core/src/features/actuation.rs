@@ -10,8 +10,10 @@
 //!   - `02/19` set: `[0x00, profile, {fwID, release_hi, release_lo, press_hi, press_lo} × k]`
 //!     → echoes exact `[0x00, profile, {fwID, release_hi, release_lo, press_hi, press_lo} × k]` with `Status::Ok`
 //! - First `u16 BE` is `release_raw` (`H`), second `u16 BE` is `press_raw` (`L`), strictly `0 < H < L`.
-//! - Scale: `1638` (`0x0666`) raw units per `0.1 mm`. On the low-profile `0x02E6` (`0.1–2.8 mm`),
-//!   `1.2 mm` is `19656` (`0x4CC8`) with factory release `18018` (`0x4662`, `delta = 1638`).
+//! - Scale: `1638` (`0x0666`) raw units per `0.1 mm`. On the low-profile `0x02E6` (`2.8 mm` rated travel),
+//!   `1.2 mm` is `19656` (`0x4CC8`) with factory release `18018` (`0x4662`, `delta = 1638`). Live typing
+//!   tests on fw `1.01` confirmed `0.4–2.7 mm` register normally, whereas `2.8 mm` (`45864`) never registers
+//!   even bottomed out, so `0x02E6` caps writes at `2.7 mm` (`max_tenths = 27`).
 //! - At `0.1 mm` (`press_raw = 1638`), firmware accepts `release_raw = 1382` (`delta = 256`) verbatim.
 
 use crate::features::keymap::KeyDef;
@@ -55,7 +57,7 @@ pub struct KeyThreshold {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ActuationDef {
-    /// Maximum press depth in tenths of a mm (e.g. `28` for `2.8 mm`, `40` for `4.0 mm`).
+    /// Maximum writable press depth in tenths of a mm (e.g. `27` for `2.7 mm` on `0x02E6`, `40` for `4.0 mm`).
     pub max_tenths: u8,
     /// Typical factory press depth in tenths of a mm (e.g. `12` for `1.2 mm`).
     pub default_tenths: u8,

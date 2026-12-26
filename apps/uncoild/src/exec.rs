@@ -2327,4 +2327,40 @@ mod tests {
         assert!(e.to_string().contains("journal"), "{e}");
         assert!(dev.writes().is_empty());
     }
+
+    #[test]
+    fn actuation_set_rejects_above_max_tenths_and_accepts_max() {
+        let def = huntsman();
+        let mut dev = FakeDevice::for_def(&def);
+        let j = Journal { path: None };
+        let mut checks = Checks::new(&def);
+
+        let e = run(
+            &mut dev,
+            &def,
+            0x1F,
+            &cmd("actuation.set", json!({"profile": 3, "keys": ["A"], "tenths": 28, "write": true})),
+            &j,
+            &mut checks,
+        )
+        .unwrap_err();
+        assert!(e.to_string().contains("outside 0.1 mm..=2.7 mm"), "{e}");
+        assert!(dev.writes().is_empty());
+
+        let r: ActuationWriteResult = from_raw(
+            run(
+                &mut dev,
+                &def,
+                0x1F,
+                &cmd("actuation.set", json!({"profile": 3, "keys": ["A"], "tenths": 27, "write": true})),
+                &j,
+                &mut checks,
+            )
+            .unwrap()
+            .result,
+        )
+        .unwrap();
+        assert!(r.verified);
+        assert_eq!(r.after[0].threshold, ActuationThreshold { release_raw: 42588, press_raw: 44226 });
+    }
 }

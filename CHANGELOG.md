@@ -7,6 +7,14 @@ may change config and device-file formats; such changes are called out under **C
 
 ## [Unreleased]
 
+### Fixed
+
+- **Huntsman V3 Pro Low-profile TKL 8KHz (`0x02E6`) actuation ceiling.** Live typing tests on firmware
+  `1.01` showed `0.4–2.7 mm` register normally while `2.8 mm` (`45864`, full rated travel) never registers
+  keypresses even bottomed out. Writes on `0x02E6` now cap at `2.7 mm` (`max_tenths = 27`); read-only
+  checks still accept valid protocol values up to `4.0 mm`, and the Actuation page clamps out-of-range
+  readings into the writable range with a recovery note so affected boards stay dumpable and restorable.
+
 ### Added
 
 - **Keystroke actuation point configuration (Analog Optical Gen-2 keyboards).** Added `actuation` support
