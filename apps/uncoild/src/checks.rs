@@ -281,7 +281,7 @@ fn check(t: &mut dyn Transport, def: &DeviceDef, tid: u8, f: Feature) -> Result<
             Ok(format!("display brightness {b}%"))
         }
         Feature::Actuation => {
-            let act = def.actuation.as_ref().ok_or("no [actuation] section")?;
+            let _ = def.actuation.as_ref().ok_or("no [actuation] section")?;
             let roster = def.actuation_keys();
             let ids = profile::parse_ids(&query_ok(t, &profile::get_ids(tid)).map_err(e)?);
             if ids.is_empty() {
@@ -298,7 +298,10 @@ fn check(t: &mut dyn Transport, def: &DeviceDef, tid: u8, f: Feature) -> Result<
             let reply = query_ok(t, &req).map_err(e)?;
             let parsed = actuation::parse_v3_reply(&reply, p, &anchors).map_err(e)?;
             let min_raw = actuation::tenths_to_raw(actuation::MIN_TENTHS);
-            let max_raw = actuation::tenths_to_raw(act.max_tenths);
+            // Accept any valid protocol value (0.1–4.0 mm, 1638..=65520) on read-only checks so a board
+            // holding a depth above act.max_tenths (for example 2.8 mm / 45864 from Synapse or an older
+            // build) stays readable and recoverable. actuation_write still enforces MIN_TENTHS..=act.max_tenths.
+            let max_raw = actuation::tenths_to_raw(actuation::MAX_PROTOCOL_TENTHS);
             let mut parts = Vec::with_capacity(parsed.len());
             for entry in parsed {
                 let name = roster.iter().find(|k| k.id == entry.key).map(|k| k.name.as_str()).unwrap_or("?");
@@ -460,8 +463,18 @@ mod tests {
         assert!(msg.starts_with("profile 3: P 1.2 mm, A 1.2 mm, ESC 1.2 mm"), "{msg}");
         assert!(dev.setters().is_empty());
 
-        // Press above max (2.8 mm = 45864) fails
-        dev.set_actuation(3, 31, actuation::ActuationThreshold { release_raw: 45000, press_raw: 47502 });
+        // A value above the model's write ceiling (2.8 mm = 45864 > 2.7 mm) stays readable for recovery
+        dev.set_actuation(3, 31, actuation::ActuationThreshold { release_raw: 44226, press_raw: 45864 });
+        let msg = check(&mut dev, &def, 0x1F, Feature::Actuation).unwrap();
+        assert!(msg.contains("A 2.8 mm"), "{msg}");
+
+        // Press above protocol max (4.0 mm = 65520) fails
+        dev.set_actuation(3, 31, actuation::ActuationThreshold { release_raw: 65000, press_raw: 65521 });
+        let e = check(&mut dev, &def, 0x1F, Feature::Actuation).unwrap_err();
+        assert!(e.contains("outside"), "{e}");
+
+        // Press below protocol min (0.1 mm = 1638) fails
+        dev.set_actuation(3, 31, actuation::ActuationThreshold { release_raw: 100, press_raw: 1000 });
         let e = check(&mut dev, &def, 0x1F, Feature::Actuation).unwrap_err();
         assert!(e.contains("outside"), "{e}");
 

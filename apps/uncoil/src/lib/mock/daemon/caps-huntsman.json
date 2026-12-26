@@ -418,7 +418,7 @@
         "name": "LEFT_GUI"
       }
     ],
-    "max_tenths": 28,
+    "max_tenths": 27,
     "min_tenths": 1,
     "step_tenths": 1
   },

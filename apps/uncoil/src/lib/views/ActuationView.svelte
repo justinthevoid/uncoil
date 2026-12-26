@@ -53,7 +53,7 @@
 	const device = $derived(pipe.devices.find((d) => d.id === deviceId) ?? null);
 	const actCaps = $derived(caps?.actuation ?? null);
 	const minTenths = $derived(actCaps?.min_tenths ?? 1);
-	const maxTenths = $derived(actCaps?.max_tenths ?? 28);
+	const maxTenths = $derived(actCaps?.max_tenths ?? 27);
 	const stepTenths = $derived(actCaps?.step_tenths ?? 1);
 	const isLocked = $derived(locked(caps, 'actuation'));
 	const onchecks = (checks: FeatureCheck[]) => caps && (caps = { ...caps, checks });
@@ -192,14 +192,17 @@
 		return `Mixed (${formatNum(targetValues[0])}–${formatMm(targetValues[targetValues.length - 1])})`;
 	});
 
-	// Sync draft when target changes.
+	const overCeiling = $derived(targetValues.some((v) => v > maxTenths));
+
+	// Sync draft when target changes, clamped to the writable range so out-of-range readings stay recoverable.
 	const selectionKey = $derived(`${selectedProfile ?? ''}|${scope}|${[...selectedIds].sort((a, b) => a - b).join(',')}`);
 	$effect(() => {
 		selectionKey;
 		const vals = untrack(() => targetValues);
+		const lo = untrack(() => minTenths);
+		const hi = untrack(() => maxTenths);
 		picked = false;
-		if (vals.length === 1) draftTenths = vals[0];
-		else if (vals.length > 1) draftTenths = vals[0];
+		if (vals.length >= 1) draftTenths = Math.min(hi, Math.max(lo, vals[0]));
 	});
 
 	function setDraftMm(v: number) {
@@ -425,6 +428,9 @@
 					</div>
 					{#if isMixed && !picked}
 						<p class="note">Selected keys have different depths. Pick a value above to apply to all of them.</p>
+					{/if}
+					{#if overCeiling}
+						<p class="note">Current value is above this keyboard's {formatMm(maxTenths)} working limit. Save a lower value or restore original.</p>
 					{/if}
 					<p class="note">Existing release gaps are kept when they fit; near {formatMm(minTenths)} the gap tightens so release stays above zero.</p>
 				</fieldset>
