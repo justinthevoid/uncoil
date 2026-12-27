@@ -20,9 +20,9 @@ full version, module by module.
 
 One process, no window, no console, no service, no kernel driver. It runs as the logged-in user, unelevated.
 On the maintainer's PC it is a 1.4 MB executable (1,402,880 bytes, 2026-10-07) that used about 3 MB of private memory and
-under 1% of one core while animating (memory and CPU measured on an earlier build).
+about 2% of one core while animating (memory measured on an earlier build, CPU on 2026-12-27).
 
-- **Main loop** (every 33 ms; every 250 ms while the lights are faded out): watches the config file's
+- **Main loop** (every 33 ms during a display fade, every 100 ms at rest, every 250 ms while the lights are faded out): watches the config file's
   modification time and reloads it, follows the display state and steps the fade level, lists the devices
   again when Windows says one was plugged in or removed (and once a minute regardless), tries known devices
   that did not answer every 5 seconds, looks for other programs that drive the same devices every 30 seconds,

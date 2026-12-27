@@ -18,12 +18,12 @@ Website and docs: [uncoil.justinthevoid.com](https://uncoil.justinthevoid.com)
 |---|---|---|
 | Processes | 17 | **1** |
 | Memory | ~1.4 GB at start, leaking to multiple GB over days | **~3 MB** private |
-| CPU, wave running | ~7% of a core | **<1%** of one core |
+| CPU, wave running | ~7% of a core | **~2%** of one core |
 | Install size | ~500 MB | **1.4 MB**, single executable |
 | Kernel drivers | yes | **none**, plain user-mode HID |
 
 <sub>Measured on the maintainer's PC (Windows 11, BlackWidow V4 Pro 75%, Basilisk V3 Pro, Goliathus Chroma
-Extended, rainbow wave running); memory and CPU on an earlier build, size on the build of 2026-10-07
+Extended, rainbow wave running); memory on an earlier build, CPU on 2026-12-27, size on the build of 2026-10-07
 (1,402,880 bytes). With live OpenRGB streaming to 350 more LEDs it showed 5 to 6 MB (2026-10-07). One
 machine, not a benchmark; yours will differ. The daemon reports its own memory, CPU
 and size in `status.json`, so you can check yours.</sub>

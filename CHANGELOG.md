@@ -19,6 +19,9 @@ may change config and device-file formats; such changes are called out under **C
 - **Lighting that isn't moving is no longer recalculated.** While a static color (or a Studio of static
   layers) is showing, each device's thread now looks for changes 10 times a second instead of working out the
   same frame at the full rate, and so does the main loop while the display fade is at rest.
+  On the maintainer's PC a static color went from 0.7% of one core to 0.5%.
+- **Corrected CPU figure.** The README and the site said the wave uses under 1% of one core. Measured again
+  on three devices it is about 2%.
 
 ### Added
 

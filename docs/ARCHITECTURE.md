@@ -306,6 +306,9 @@ a minute in case a notice was missed. Without notices it lists every 5 s. Device
 open (a receiver whose mouse is on its cable, a device another program held) are tried every 5 s from the
 last list. `apps/uncoild/src/pace.rs` decides all of this and is unit-tested.
 
+While the effect is still (static, off, or a Studio of those) and nothing it depends on changed, a renderer
+does not work out the frame at all and looks for changes 10 times a second (`pace::Shown::settled`).
+
 A renderer also skips a frame that is equal to the last one the device took in full, except once a second:
 the device may have been reset meanwhile, and a failed send is how the daemon learns it is gone.
 
