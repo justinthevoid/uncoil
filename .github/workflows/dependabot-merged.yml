@@ -1,0 +1,42 @@
+name: after a Dependabot merge
+
+# Dependabot's pull requests merge with the workflow token, and GitHub starts no push workflows for those
+# merges: main goes untested and the website keeps its old packages until the next ordinary push. So once
+# ci has passed on one, wait for its auto-merge and start both here (a manual start is allowed).
+#
+# workflow_run always uses main's copy of this file, and nothing from the pull request is checked out.
+on:
+  workflow_run:
+    workflows: [ci]
+    types: [completed]
+
+permissions: {}
+
+jobs:
+  start:
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.actor.login == 'dependabot[bot]' &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: write
+      contents: read
+      pull-requests: read
+    steps:
+      - env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          for _ in $(seq 1 20); do
+            if [ "$(gh api "repos/$GH_REPO/commits/$SHA/pulls" --jq 'any(.[]; .merged_at != null)')" = true ]; then
+              gh workflow run ci.yml --ref main
+              gh workflow run deploy-site.yml --ref main
+              exit 0
+            fi
+            sleep 15
+          done
+          echo "The pull request hasn't merged, so there is nothing to start."
