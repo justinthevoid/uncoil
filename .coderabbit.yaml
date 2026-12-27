@@ -1,5 +1,6 @@
 # yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
-# CodeRabbit reviews pull requests here (free for public repositories). It also reads CLAUDE.md by itself.
+# CodeRabbit reviews pull requests here, free for public repositories. Below 10 stars it only does so when
+# someone comments `@coderabbitai review`. It also reads CLAUDE.md by itself.
 # Pull requests from forks use main's copy of this file.
 
 reviews:
