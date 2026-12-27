@@ -16,6 +16,12 @@ may change config and device-file formats; such changes are called out under **C
 - **Lighting that isn't moving is no longer resent.** A static color, or effects that are off, were sent at
   the full frame rate. A frame the device already shows is now repeated once a second, so `uncoil status`
   shows about 1 fps for it.
+- **Lighting that isn't moving is no longer recalculated.** While a static color (or a Studio of static
+  layers) is showing, each device's thread now looks for changes 10 times a second instead of working out the
+  same frame at the full rate, and so does the main loop while the display fade is at rest.
+  On the maintainer's PC a static color went from 0.7% of one core to 0.5%.
+- **Corrected CPU figure.** The README and the site said the wave uses under 1% of one core. Measured again
+  on three devices it is about 2%.
 
 ### Added
 
@@ -113,6 +119,10 @@ may change config and device-file formats; such changes are called out under **C
 
 ### Changed
 
+- **A tidier app.** Device names in the top bar are no longer cut short with four devices connected: on
+  windows under 1400 px wide the engine's memory and CPU move to a tooltip. The effect cards are smaller, so
+  every effect shows at the default window size, and the chosen effect's description is in the right-hand
+  panel. The empty PC page has a button to the setting it asks for.
 - **Device-scoped Studio bounds.** Layers masked to devices or keys use the bounds of the targeted devices.
   Previously saved masked Audio meter and Fire layers can look different. Fire uses these bounds to set
   the front edge and flame height.

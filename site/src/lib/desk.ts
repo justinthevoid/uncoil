@@ -48,7 +48,7 @@ export const MEASURED = {
 	binaryBytes: 1_402_880,
 	binary: '1.4 MB',
 	ram: '~3 MB',
-	cpu: 'under 1% of one core',
+	cpu: 'about 2% of one core',
 	processes: 1,
 	synapseProcesses: 17,
 	synapseRam: '~1.4 GB at start, leaking to several GB over days',
@@ -58,5 +58,5 @@ export const MEASURED = {
 	commands: 30,
 	inputEvents: 116,
 	reportBytes: 90,
-	note: 'Measured on the maintainer’s PC. Memory and CPU on an earlier build. One machine; yours will differ.',
+	note: 'Measured on the maintainer’s PC. Memory on an earlier build, CPU on 2026-12-27. One machine; yours will differ.',
 };

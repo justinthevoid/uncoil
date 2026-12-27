@@ -8,8 +8,8 @@ uncoil is a background daemon, `uncoild`, plus an optional desktop app and an `u
 daemon drives the lighting on supported Razer keyboards, mice and mats from one shared effect, fades with the
 display, and leaves each device's firmware in charge of its keys; through the app or the CLI it also remaps
 keys and buttons and sets the dial, the screen and mouse settings in the device's own memory. It is one
-1.4 MB executable that runs as you, unelevated; it used about 3 MB of RAM and under 1% of one core on the
-maintainer's PC (measured on an earlier build).
+1.4 MB executable that runs as you, unelevated; it used about 3 MB of RAM and about 2% of one core on the
+maintainer's PC (memory measured on an earlier build, CPU on 2026-12-27).
 
 uncoil is pre-release (0.x): download it from [GitHub Releases](https://github.com/justinthevoid/uncoil/releases), or build it from source.
 

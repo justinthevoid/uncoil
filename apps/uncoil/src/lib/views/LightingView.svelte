@@ -181,13 +181,11 @@
 				<button type="button" class="card" role="radio" aria-checked={current?.kind === e.kind} title={e.note} onclick={() => setKind(e.kind)}>
 					<span class="swatch"><EffectSwatch effect={shown} /></span>
 					<span class="name">{e.label}</span>
-					<span class="note">{e.note}</span>
 				</button>
 			{/each}
-			<button type="button" class="card studio" role="radio" aria-checked={!zoned} onclick={onstudio}>
+			<button type="button" class="card studio" role="radio" aria-checked={!zoned} title="Layer effects and paint lights yourself" onclick={onstudio}>
 				<span class="swatch studio-swatch"><Layers size={22} strokeWidth={1.6} /></span>
 				<span class="name">Studio</span>
-				<span class="note">Layer effects and paint lights yourself</span>
 			</button>
 		</div>
 	</section>
@@ -203,6 +201,7 @@
 					<div class="head">
 						<h2 class="section-title">{info?.label}</h2>
 						<p class="where">{where}</p>
+						{#if target.kind === 'desk'}<p class="note">{info?.note}</p>{/if}
 					</div>
 					<EffectSettings effect={current} />
 					{#if needsKeys}
@@ -281,7 +280,7 @@
 	}
 	.cards {
 		display: grid;
-		grid-template-columns: repeat(auto-fill, minmax(128px, 1fr));
+		grid-template-columns: repeat(auto-fill, minmax(100px, 1fr));
 		gap: 8px;
 	}
 	.card {
@@ -321,18 +320,14 @@
 		font-weight: 600;
 	}
 	.note {
-		padding: 0 3px;
+		margin: 0;
 		color: var(--color-ink-3);
-		font-size: 11.5px;
-		line-height: 1.35;
+		font-size: 12px;
+		line-height: 1.45;
 	}
 	.settings {
 		display: grid;
 		gap: 18px;
-	}
-	.settings > .note {
-		padding: 0;
-		font-size: 12px;
 	}
 	.head {
 		display: grid;
