@@ -64,6 +64,9 @@ struct Shared {
     /// Bumped when the desk changes without a config change (a device connected or went away), so threads
     /// re-place their LEDs.
     desk_generation: AtomicU32,
+    /// Bumped whenever a program's look comes or goes: the lighting changes, but nothing is re-placed and
+    /// firmware effects stay.
+    look_generation: AtomicU32,
     /// Razer devices on the bus with no definition (for status).
     unknown: Mutex<Vec<UnknownDevice>>,
     /// Other programs running that drive the same devices (for status).
@@ -112,6 +115,7 @@ impl Shared {
                 None => "back to the desk's own lighting".to_string(),
             });
             *shown = name;
+            self.look_generation.fetch_add(1, Ordering::Release);
         }
         changed
     }
@@ -234,6 +238,7 @@ fn main() -> Result<()> {
         config: RwLock::new(Arc::new(config.clone())),
         generation: AtomicU32::new(0),
         desk_generation: AtomicU32::new(0),
+        look_generation: AtomicU32::new(0),
         unknown: Mutex::new(Vec::new()),
         conflicts: Mutex::new(Vec::new()),
         level: AtomicU32::new(1.0f32.to_bits()),
@@ -473,8 +478,9 @@ fn spawn_renderer(shared: Arc<Shared>, mut dev: LiveDevice) {
             let mut fps_window = Instant::now();
             loop {
                 let start = Instant::now();
-                // the generation first: a change in between is then seen as one on the next round
+                // the generations first: a change in between is then seen as one on the next round
                 let g = shared.generation.load(Ordering::Acquire);
+                let look = shared.look_generation.load(Ordering::Acquire);
                 let cfg = shared.config();
                 let dg = shared.desk_generation.load(Ordering::Relaxed);
                 if g != gen || dg != desk_gen {
@@ -519,7 +525,7 @@ fn spawn_renderer(shared: Arc<Shared>, mut dev: LiveDevice) {
                 }
                 let level = shared.level();
                 let dark = level <= 0.0;
-                let scene = cfg.effect.is_still().then_some(pace::Scene { config: g, desk: dg, level });
+                let scene = cfg.effect.is_still().then_some(pace::Scene { config: g, look, desk: dg, level });
                 if hw.is_some() || !streams {
                     // no frames go out, so check now and then that the device is still there
                     if last_ping.elapsed() >= Duration::from_secs(2) {

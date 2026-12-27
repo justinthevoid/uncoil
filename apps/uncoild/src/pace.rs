@@ -71,6 +71,8 @@ pub const REST: Duration = Duration::from_millis(100);
 pub struct Scene {
     /// The config's generation.
     pub config: u32,
+    /// The generation of the look a program switched on.
+    pub look: u32,
     /// The desk's generation.
     pub desk: u32,
     /// The display fade's brightness.
@@ -171,13 +173,14 @@ mod tests {
     #[test]
     fn a_still_effect_is_only_worked_out_again_when_something_changes() {
         let t0 = Instant::now();
-        let scene = Scene { config: 1, desk: 1, level: 1.0 };
+        let scene = Scene { config: 1, look: 1, desk: 1, level: 1.0 };
         let mut s = Shown::default();
         assert!(!s.settled(Some(scene), t0), "nothing sent yet");
         s.sent(vec![[255, 0, 0]; 4], Some(scene), t0);
         assert!(s.settled(Some(scene), t0 + 100 * MS));
         assert!(!s.settled(Some(scene), t0 + 1000 * MS), "time to repeat the frame");
         assert!(!s.settled(Some(Scene { config: 2, ..scene }), t0 + 100 * MS));
+        assert!(!s.settled(Some(Scene { look: 2, ..scene }), t0 + 100 * MS));
         assert!(!s.settled(Some(Scene { desk: 2, ..scene }), t0 + 100 * MS));
         assert!(!s.settled(Some(Scene { level: 0.9, ..scene }), t0 + 100 * MS));
         s.forget();
@@ -190,6 +193,6 @@ mod tests {
         let mut s = Shown::default();
         s.sent(vec![[255, 0, 0]; 4], None, t0);
         assert!(!s.settled(None, t0 + 33 * MS));
-        assert!(!s.settled(Some(Scene { config: 1, desk: 1, level: 1.0 }), t0 + 33 * MS));
+        assert!(!s.settled(Some(Scene { config: 1, look: 1, desk: 1, level: 1.0 }), t0 + 33 * MS));
     }
 }
