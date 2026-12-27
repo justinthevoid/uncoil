@@ -118,7 +118,7 @@ These are hard rules. The maintainer's devices are real, and some mistakes persi
 - `uncoil-core` stays pure and unit-tested. Device-specific behaviour goes in a device file's `[quirks]`.
 - No new dependencies in `uncoild` without a reason stated in the commit; watch the release binary size
   (~1.4 MB).
-- Adding a device: TOML in `devices/` (build.rs picks it up; `every_device_file_parses` checks it), README
+- Adding or promoting a device: follow `docs/ADDING_DEVICES.md`. In short: TOML in `devices/` (build.rs picks it up; `every_device_file_parses` checks it), README
   device table. Experimental devices: regenerate with `tools/devices/gen_experimental.py`, validate with
   `tools/devices/validate.py`. Promoting one after a user report: move the file to `devices/`, drop
   `support = "experimental"`, CHANGELOG.

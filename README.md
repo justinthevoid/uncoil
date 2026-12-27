@@ -111,7 +111,7 @@ uncoil changes anything stored on one of them (key and button mappings, DPI stag
 scroll wheel settings),
 it reads a few settings first to make sure the device answers the way it expects; nothing is written until that
 check passes. If you own one,
-[tell us whether it works](https://github.com/justinthevoid/uncoil/issues/new?template=device_report.yml).
+[confirming it](docs/ADDING_DEVICES.md#confirm-an-experimental-device) takes a few minutes and two commands.
 Each one is a file in [`devices/experimental/`](devices/experimental/), with the source of every value in comments.
 
 - **Keyboards:** BlackWidow V3, V3 Pro, V3 Tenkeyless, V4, V4 Pro, V4 X, V4 75%; Huntsman V2, V2 Tenkeyless,
@@ -121,7 +121,7 @@ Each one is a file in [`devices/experimental/`](devices/experimental/), with the
 - **Mats and accessories:** Firefly V2, Strider Chroma, Base Station V2 Chroma, Mouse Dock Pro
 
 Adding a device is mostly a data file: USB endpoints, quirks, LED matrix and physical layout in one TOML.
-See [CONTRIBUTING.md](CONTRIBUTING.md#adding-a-device) and open a
+See [Confirm or add a device](docs/ADDING_DEVICES.md), or open a
 [device support request](https://github.com/justinthevoid/uncoil/issues/new?template=device_support.yml)
 if you can help test.
 

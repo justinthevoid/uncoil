@@ -12,8 +12,9 @@ This page is the short version.
 1. **Device reports and definitions.** If you own one of the [experimental devices](/docs/devices/#experimental),
    a [report](https://github.com/justinthevoid/uncoil/issues/new?template=device_report.yml) saying whether it
    works is the quickest way to get it supported. If you own a Razer device that isn't listed at all, a working
-   `devices/*.toml` is the single most valuable contribution. [Devices](/docs/devices/#adding-a-device)
-   explains the format and where the facts come from.
+   `devices/*.toml` is the single most valuable contribution.
+   [Confirm or add a device](https://github.com/justinthevoid/uncoil/blob/main/docs/ADDING_DEVICES.md)
+   walks through both, and [Devices](/docs/devices/#adding-a-device) explains the file format.
 2. **Protocol facts.** Anything on the [still to map](/docs/protocol/#still-to-map) list: dial functions,
    OLED images, the media-key data layout. Write down what you sent, what came back and what the device did.
 3. **Testing on other machines.** The resource numbers on this site come from one PC. Measurements from yours

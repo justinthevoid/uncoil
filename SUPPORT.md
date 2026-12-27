@@ -35,4 +35,4 @@ Never attach HID captures that contain typed keys.
   those.
 - macOS and Linux. On Linux, [OpenRazer](https://openrazer.github.io) is the mature option.
 - Devices not listed in the README, until someone adds a device file. That someone could be you; see
-  [CONTRIBUTING.md](CONTRIBUTING.md#adding-a-device).
+  [Confirm or add a device](docs/ADDING_DEVICES.md).

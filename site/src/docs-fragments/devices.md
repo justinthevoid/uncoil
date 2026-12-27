@@ -19,6 +19,10 @@ effects until someone confirms more. Notes on the supported devices:
 Supporting a device should be a file, not a fork. A device definition says how to reach the device over USB,
 which quirks it has, what its LED matrix looks like, and where each LED physically sits.
 
+**[Confirm or add a device](https://github.com/justinthevoid/uncoil/blob/main/docs/ADDING_DEVICES.md)** is the
+step-by-step guide, from finding the product ID to opening the pull request. The rest of this page explains the
+file itself.
+
 You can try a definition without rebuilding anything: drop the `.toml` into `%APPDATA%\uncoil\devices\` and
 restart the `uncoil` task. Files there are loaded after the built-in ones, and a file with the same `id` as a
 built-in replaces it. Once it works, open a pull request adding it to `devices/` so it ships for everyone.
@@ -46,7 +50,7 @@ features = ["lighting", "hw_effects"]    # what it can do; the default is ["ligh
 
 [[usb]]                                  # one entry per way of connecting
 product_id = 0x0C02
-connection = "wired"                     # free text: wired, dongle, ...
+connection = "wired"                     # wired | dongle | bluetooth
 interface = 0                            # HID interface, usage page and usage pick the
 usage_page = 0x01                        # collection that answers feature reports
 usage = 0x02
@@ -75,10 +79,10 @@ effects = ["off", "static", "breathing", "spectrum"]
 #### `features` and the sections that go with them
 
 `features` lists what the device can do: `lighting` (streamed frames, needs `[matrix]` and `[layout]`),
-`hw_effects`, `keymap`, `profiles`, `dial`, `oled`, `dpi`, `poll_rate` and `power`. The daemon refuses a
-command for a feature the file doesn't list. Most features need their own section: `[hw_effects]`, `[keymap]`
-(the key or button ids and their factory mappings), `[dpi]`, `[poll_rate]` and `[power]`. A device without RGB
-has no `[matrix]` or `[layout]` and is opened for commands only. The
+`hw_effects`, `keymap`, `profiles`, `dial`, `oled`, `dpi`, `poll_rate`, `power` and `scroll`. The daemon
+refuses a command for a feature the file doesn't list. Most features need their own section: `[hw_effects]`,
+`[keymap]` (the key or button ids and their factory mappings), `[dpi]`, `[poll_rate]`, `[power]` and `[scroll]`.
+A device without RGB has no `[matrix]` or `[layout]` and is opened for commands only. The
 [BlackWidow](https://github.com/justinthevoid/uncoil/blob/main/devices/razer-blackwidow-v4-pro-75.toml) and
 [Basilisk](https://github.com/justinthevoid/uncoil/blob/main/devices/razer-basilisk-v3-pro.toml) files show
 every section in use.

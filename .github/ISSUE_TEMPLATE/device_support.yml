@@ -6,7 +6,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        Supporting a device is mostly a data file: USB endpoints, quirks, the LED matrix and where each LED physically sits. The details below are what's needed to write one. If you'd like to write it yourself, see [Adding a device](https://github.com/justinthevoid/uncoil/blob/main/CONTRIBUTING.md#adding-a-device).
+        Supporting a device is mostly a data file: USB endpoints, quirks, the LED matrix and where each LED physically sits. The details below are what's needed to write one. If you'd like to write it yourself, see [Add a new device](https://github.com/justinthevoid/uncoil/blob/main/docs/ADDING_DEVICES.md#add-a-new-device).
 
         **Please don't attach HID captures, Synapse logs or serial numbers.** Nothing below needs them. If a capture is ever useful, we'll agree on a safe, minimal one in the thread first.
 
