@@ -1,0 +1,12 @@
+{
+  "build": {
+    "beforeBundleCommand": "cargo build --locked --release -p uncoild -p uncoil-cli"
+  },
+  "bundle": {
+    "windows": {
+      "nsis": {
+        "installerHooks": "./windows/installer.nsh"
+      }
+    }
+  }
+}

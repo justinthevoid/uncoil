@@ -129,9 +129,8 @@ if you can help test.
 
 > [!IMPORTANT]
 > uncoil is pre-release (0.x). Releases, from v0.1.0 on, are on
-> [GitHub Releases](https://github.com/justinthevoid/uncoil/releases): `uncoild.exe`, the `uncoil` CLI, the
-> install scripts, an installer for the app and `SHA256SUMS.txt`. Before the first one, build from source
-> below. The binaries are not code-signed yet, so SmartScreen may warn.
+> [GitHub Releases](https://github.com/justinthevoid/uncoil/releases). The binaries are not code-signed yet,
+> so SmartScreen may warn; `SHA256SUMS.txt` has their checksums.
 
 **Close Synapse first.** Two programs driving the same keyboard is a race neither wins. Quit Synapse and
 disable its startup entry (or uninstall it). If Synapse left a device in driver mode, uncoil puts it back
@@ -145,6 +144,13 @@ colours to one device make it flicker between them. So uncoil also looks for Raz
 services, OpenRGB and SignalRGB by process name every 30 seconds, logs each once and shows a notice in the app
 (and in `uncoil status`). OpenRGB started by uncoil's own live mode doesn't count.
 
+**Then run the installer**, `uncoil-<version>-x64-setup.exe`. One administrator prompt sets up everything: the
+daemon (started right away, and at every logon), the desktop app and the `uncoil` command line, all in
+`%ProgramFiles%\uncoil`. To update, run a newer installer; your settings and install options stay. (v0.1.0's
+installer had only the app. For that release, use the script below.)
+
+**Without the app**, or from source, a script installs just the daemon:
+
 ```powershell
 # from a release: in the folder with uncoild.exe and install-task.ps1 (check them against SHA256SUMS.txt)
 powershell -ExecutionPolicy Bypass -File .\install-task.ps1
@@ -152,9 +158,10 @@ powershell -ExecutionPolicy Bypass -File .\install-task.ps1
 powershell -ExecutionPolicy Bypass -File scripts\install-task.ps1
 ```
 
-The daemon runs as you, **unelevated**. The script asks for one UAC prompt only to copy `uncoild.exe` to
-`%ProgramFiles%\uncoil`, where only administrators can write (so no program running as you can swap it); it
-checks the copy's SHA-256, registers a logon task named `uncoil` and starts it. Two options:
+The daemon runs as you, **unelevated**. The installer and the script ask for one UAC prompt to copy `uncoild.exe` to
+`%ProgramFiles%\uncoil`, where only administrators can write (so no program running as you can swap it); they
+check the copy's SHA-256, register a logon task named `uncoil` and start it. The script has two options (the
+installer keeps whichever you set):
 
 - `-OpenRgb` also registers `uncoil-openrgb`, an elevated task that runs at logon for motherboard, GPU and
   RAM lighting through OpenRGB (RAM sits on the SMBus, which needs administrator rights): in `hardware` mode
@@ -165,8 +172,7 @@ checks the copy's SHA-256, registers a logon task named `uncoil` and starts it. 
   daemon cannot open its devices unelevated (none seen so far).
 
 See [SECURITY.md](SECURITY.md) for what runs elevated and why. The script installs only the daemon: the
-`uncoil` CLI (`target\release\uncoil.exe`) runs from wherever you put it, and the desktop app has its own
-installer.
+`uncoil` CLI (`target\release\uncoil.exe`) runs from wherever you put it.
 
 The app's **Tray & notifications** page has its own options: keep it in the tray when the window closes, and
 start it in the tray with Windows. The second adds a per-user startup entry (the `Run` key under your
@@ -175,7 +181,8 @@ on by default: once when a wireless device reaches the level you choose (20 % un
 at 10 %, and once when charging reaches 100 %, checked every 10 minutes while the app is open or in the
 tray. Only one copy of the app runs; starting it again shows the open window.
 
-To remove it:
+To remove it, uninstall uncoil in Windows Settings, under Apps. That removes the daemon and its tasks too. If
+you installed with the script, or want a clean slate:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts\uninstall-task.ps1   # both tasks, the binary, %ProgramData%\uncoil
@@ -183,7 +190,7 @@ Remove-Item -Recurse "$env:LOCALAPPDATA\uncoil"   # status, log and the onboard-
 Remove-Item -Recurse "$env:APPDATA\uncoil"        # your settings and extra device files
 ```
 
-The uninstaller removes nothing in your user profile; the last two lines are for a clean slate.
+Neither uninstaller removes your settings from your user profile; the last two lines are for a clean slate.
 
 Anything uncoil wrote into a device's own memory (key maps, a saved firmware effect, DPI stages) stays there.
 
@@ -199,7 +206,7 @@ Anything uncoil wrote into a device's own memory (key maps, a saved firmware eff
 | `%LOCALAPPDATA%\uncoil\status.json` | live device and engine status, read by the app |
 | `%LOCALAPPDATA%\uncoil\uncoild.log` | daemon log, trimmed at 256 KB |
 | `%LOCALAPPDATA%\uncoil\onboard-writes.jsonl` | one line per write to a device's memory; `keymap reset` restores from it |
-| `%ProgramFiles%\uncoil\uncoild.exe` | the installed daemon (and `install.log`, what the last install did) |
+| `%ProgramFiles%\uncoil\uncoild.exe` | the installed daemon (and `install.log`, what the last install did), next to the app and the CLI |
 | `%ProgramData%\uncoil\openrgb` | OpenRGB's settings (`OpenRGB.json`) for the hand-off or the live server, administrators only (`-OpenRgb` or `-Elevated` installs) |
 
 #### macOS
@@ -273,7 +280,7 @@ cargo build --release -p uncoild -p uncoil-cli      # target\release\uncoild.exe
 cd apps\uncoil
 bun install --frozen-lockfile
 bun run tauri dev                                      # live-reloading app window
-bun run tauri build                                    # release build + NSIS installer
+bun run tauri build                                    # release build + installer, daemon included
 ```
 
 `bun run dev` alone serves the app UI in a browser against a mock with the real desk geometry, which is handy
@@ -328,7 +335,6 @@ Nothing here has a date.
 - **More devices:** confirming the experimental ones, community device files and a guided, privacy-safe
   capture tool.
 - **Per-app profiles:** switch lighting when a given program is in front.
-- **Releases:** published binaries and an installer that sets up the daemon.
 
 ## Contributing
 

@@ -1,46 +1,21 @@
 ---
 title: Getting started
-description: Build uncoild, install it as a logon task, retire Synapse without leaving devices in driver mode, check it is running, and remove it again.
+description: Retire Synapse without leaving devices in driver mode, install uncoil, check it is running, update it, and remove it again.
 ---
 
-The daemon has no installer (the desktop app does). Installing it means putting one executable somewhere and
-asking Windows to start it at logon. This page does both, and covers the one step that can go wrong: retiring Synapse.
+One installer sets up the daemon, the desktop app and the command line. This page covers it, installing just the
+daemon without the app, and the one step that can go wrong: retiring Synapse.
 
 ## What you need
 
 - Windows 10 or 11.
 - At least one [supported or experimental device](/docs/devices/), on its cable or dongle.
-- PowerShell (part of Windows) and administrator rights once, to copy the executable to `%ProgramFiles%`.
+- Administrator rights once, to install into `%ProgramFiles%`.
   The daemon itself runs as you, unelevated.
 - To build from source instead of downloading: Git and [Rust](https://rustup.rs) with the Visual Studio C++
   build tools.
 
-## 1. Get uncoild
-
-**From a release:** download `uncoild.exe` and `install-task.ps1` (and, if you want them, `uncoil.exe`, the
-command line, and `uncoil-app-<version>-x64-setup.exe`, the desktop app) from
-[GitHub Releases](https://github.com/justinthevoid/uncoil/releases) into one folder, and check them against
-`SHA256SUMS.txt`:
-
-```powershell
-Get-FileHash .\uncoild.exe -Algorithm SHA256   # compare with the line in SHA256SUMS.txt
-```
-
-The binaries are not code-signed yet, so Windows SmartScreen may warn. In step 3, run `.\install-task.ps1`
-from that folder: it installs the `uncoild.exe` next to it.
-
-**From source**, with a stable Rust toolchain (1.85 or newer, MSVC target):
-
-```powershell
-git clone https://github.com/justinthevoid/uncoil
-cd uncoil
-cargo build --release -p uncoild -p uncoil-cli   # -> target\release\uncoild.exe and uncoil.exe
-```
-
-`uncoild --version` prints the version and exits; it is otherwise silent. It has no window and no console.
-`uncoil.exe` is the optional command line; it talks to the running daemon and needs no installing.
-
-## 2. Retire Synapse safely
+## 1. Retire Synapse safely
 
 Synapse switches devices into **driver mode**, where the host is expected to handle some of the keyboard's
 functions. If Synapse is killed (Task Manager, a crash, a forced uninstall) instead of quitting, it never
@@ -67,15 +42,44 @@ the same device lock as OpenRGB and, apparently, Razer's software, so their repo
 uncoil's on one device; when another program holds it, uncoil skips a frame, or a command fails with "another
 program is talking to … right now" and can simply be tried again.
 
-## 3. Run it at logon
+## 2. Install uncoil
 
-From the source checkout, after building:
+Download `uncoil-<version>-x64-setup.exe` from
+[GitHub Releases](https://github.com/justinthevoid/uncoil/releases) and run it. After one administrator prompt it
+installs the daemon, the desktop app and the command line (`uncoil.exe`) to `%ProgramFiles%\uncoil`, starts the
+daemon, and has Windows start it at every logon. That's all; go on to [First run](#3-first-run).
+
+The binaries are not code-signed yet, so Windows SmartScreen may warn. To check a download, compare it with its
+line in `SHA256SUMS.txt`:
+
+```powershell
+Get-FileHash .\uncoil-*-x64-setup.exe -Algorithm SHA256
+```
+
+:::note
+The installer in v0.1.0 has only the desktop app. With that release, install the daemon as below.
+:::
+
+### Just the daemon, or from source
+
+Download `uncoild.exe` and `install-task.ps1` into one folder, or build with a stable Rust toolchain (1.85 or
+newer, MSVC target):
+
+```powershell
+git clone https://github.com/justinthevoid/uncoil
+cd uncoil
+cargo build --release -p uncoild -p uncoil-cli   # -> target\release\uncoild.exe and uncoil.exe
+```
+
+`uncoild --version` prints the version and exits; it is otherwise silent. It has no window and no console.
+
+Then run `.\install-task.ps1` from the download folder, or from the clone:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts\install-task.ps1
 ```
 
-With no arguments it installs the `uncoild.exe` next to the script (a release download), or else the
+With no arguments the script installs the `uncoild.exe` next to the script (a release download), or else the
 clone's `target\release\uncoild.exe`. To install one from somewhere else, pass it with `-Exe path\uncoild.exe`.
 
 The script asks for elevation (one UAC prompt), then:
@@ -87,7 +91,8 @@ The script asks for elevation (one UAC prompt), then:
   **unelevated**, with no time limit, restarting it up to five times a minute apart if it exits;
 - starts the task straight away.
 
-What it did is written to `%ProgramFiles%\uncoil\install.log` and shown at the end.
+What it did is written to `%ProgramFiles%\uncoil\install.log` and shown at the end. The installer above does the
+same, with the same script.
 
 uncoild talks to Razer devices as ordinary user-mode HID and needs no administrator rights. Two options
 change that:
@@ -108,7 +113,7 @@ change that:
 powershell -ExecutionPolicy Bypass -File scripts\install-task.ps1 -OpenRgb
 ```
 
-## 4. First run
+## 3. First run
 
 Within a second the desk should show the default effect: a rainbow wave at 35°, one colour cycle every
 14 seconds, one full rainbow per 26 keys of width, crossing from the keyboard to the mouse and mat.
@@ -125,12 +130,13 @@ Get-Content "$env:LOCALAPPDATA\uncoil\uncoild.log" -Tail 20
 The log records each device as it is opened (`opened Razer BlackWidow V4 Pro 75% (02B3, wired)`), display
 changes and config reloads.
 
-The command line asks the daemon directly:
+The command line asks the daemon directly (from source, it is `target\release\uncoil.exe`):
 
 ```powershell
-.\target\release\uncoil.exe status    # version, display state, the daemon's own memory and CPU, each device's fps
-.\target\release\uncoil.exe devices   # connected devices and what each supports
-.\target\release\uncoil.exe help      # every command
+cd "$env:ProgramFiles\uncoil"
+.\uncoil.exe status    # version, display state, the daemon's own memory and CPU, each device's fps
+.\uncoil.exe devices   # connected devices and what each supports
+.\uncoil.exe help      # every command
 ```
 
 ## Change settings
@@ -152,12 +158,18 @@ the app isn't installed.
 
 ## Update
 
-Run the install script again with the new `uncoild.exe`. It stops the running copy before replacing it. Pass
+Run the newer installer. It replaces the daemon, the app and the command line, restarts the daemon, and keeps
+your settings and install options. (If it asks, choose not to uninstall first: uninstalling also removes the
+**uncoil-openrgb** task.)
+
+Without the app, run the install script again with the new `uncoild.exe`. It stops the running copy before replacing it. Pass
 the same options as before: without `-OpenRgb`, an existing **uncoil-openrgb** task is removed.
 
 ## Uninstall
 
-From the folder with a release's `uninstall-task.ps1` (or the source checkout):
+Uninstall uncoil in Windows Settings, under Apps. That removes the daemon and its tasks along with the app. If you
+installed with the script, use the folder with a release's `uninstall-task.ps1` (or the source checkout); the last
+two lines are for a clean slate either way:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts\uninstall-task.ps1   # tasks and executable (asks for elevation)
@@ -165,10 +177,10 @@ Remove-Item -Recurse "$env:LOCALAPPDATA\uncoil"   # status file, log and the onb
 Remove-Item -Recurse "$env:APPDATA\uncoil"        # your settings, the app's settings and any extra device files
 ```
 
-The uninstall script removes both tasks (**uncoil** and **uncoil-openrgb**; stopping the latter also ends
+Both ways remove both tasks (**uncoil** and **uncoil-openrgb**; stopping the latter also ends
 an OpenRGB server it started in live mode), `%ProgramFiles%\uncoil` and OpenRGB's settings folder
-`%ProgramData%\uncoil`. It deletes nothing in your user profile: the two
-`Remove-Item` lines are for a clean slate, and you run them yourself.
+`%ProgramData%\uncoil`. They keep your settings in your user profile: the
+two `Remove-Item` lines delete those, and you run them yourself.
 
 uncoil leaves devices in normal mode, so the keys, dial and media controls keep working afterwards. Anything
 written to a device's own memory (key remaps, a saved firmware effect, DPI stages) stays there until

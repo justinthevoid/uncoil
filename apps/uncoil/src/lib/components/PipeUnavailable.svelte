@@ -17,7 +17,7 @@
 		{#if isMac}
 			<p>{what} talks to your devices through the uncoil engine, and it isn't responding. If it isn't installed yet, build the release binaries and run <code>scripts/install-launchagent.sh</code>; if it is, it may still be starting.</p>
 		{:else}
-			<p>{what} talks to your devices through the uncoil engine, and it isn't responding. If it isn't installed yet, download <code>uncoild.exe</code> and <code>install-task.ps1</code> from the <button type="button" class="link" onclick={() => openExternal(RELEASES)}>releases page</button> and run the script; if it is, it may still be starting.</p>
+			<p>{what} talks to your devices through the uncoil engine, and it isn't responding. If it has only just started, give it a few seconds. If it stays this way, run the uncoil installer from the <button type="button" class="link" onclick={() => openExternal(RELEASES)}>releases page</button> again: it puts the engine back and starts it.</p>
 		{/if}
 	{:else}
 		<h1 class="page-title">This device isn't connected</h1>

@@ -42,7 +42,7 @@ Supporting points (secondary, in this order):
 - Effects: wave, spectrum, breathing, static, starlight, fire, wheel, reactive, ripple, audio meter, off; brightness and saturation; a different effect per device; Studio layers.
 - Device firmware stays in normal mode so Fn/media/dial keep working even if uncoil isn't running.
 - Optional OpenRGB for non-Razer RGB (motherboard, GPU, RAM), off by default, from its own elevated logon task only if installed with `-OpenRgb`: either a one-shot hand-off to the devices' hardware modes, or live, where OpenRGB runs as a local server and those devices follow the desk effect.
-- Built: key and button remapping (normal and Fn / Hypershift layers), dial mode and OLED brightness, mouse DPI, poll rate, power and scroll settings, a PC page for OpenRGB lighting. Undecided: per-app profiles, a daemon installer (the app has an NSIS installer), distribution beyond GitHub Releases.
+- Built: key and button remapping (normal and Fn / Hypershift layers), dial mode and OLED brightness, mouse DPI, poll rate, power and scroll settings, a PC page for OpenRGB lighting. one Windows installer for the daemon, the app and the CLI. Undecided: per-app profiles, distribution beyond GitHub Releases.
 - License GPL-3.0-or-later. Not affiliated with Razer; must not use Razer/Synapse/Chroma marks in the product name or logo.
 
 ## Brand Commitments

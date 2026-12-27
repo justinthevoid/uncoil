@@ -27,7 +27,8 @@ docs/PROTOCOL.md           the protocol and every hardware quirk; read before to
 tools/reference/*.py       reverse-engineering scripts; some WRITE TO HARDWARE (see below)
 scripts/install-task.ps1   installs the daemon as an unelevated logon task (-OpenRgb: elevated OpenRGB task
                            `uncoil-openrgb` (hand-off or live server); -Elevated: fallback); uninstall-task.ps1
-                           removes both
+                           removes both. The app's installer runs both scripts
+                           (apps/uncoil/src-tauri/windows/installer.nsh); test-installer.ps1 tests it, on CI only
 ```
 
 Runtime files: `%APPDATA%\uncoil\config.json` (hot-reloaded), `%APPDATA%\uncoil\devices\*.toml` (user

@@ -2,6 +2,7 @@
 # server it started in live mode), the binary in %ProgramFiles%\uncoil and OpenRGB's settings folder
 # %ProgramData%\uncoil. Your settings in %APPDATA%\uncoil and the log, status and
 # journal in %LOCALAPPDATA%\uncoil are kept; delete those folders yourself for a clean slate.
+# The app's uninstaller runs this too.
 # Usage:  powershell -ExecutionPolicy Bypass -File scripts\uninstall-task.ps1   (asks for elevation)
 $ErrorActionPreference = 'Stop'
 
@@ -37,6 +38,9 @@ if (-not $isAdmin) {
     Write-Host "not fully uninstalled (exit code $($p.ExitCode)); still there: $($left -join ', ')"
     exit 1
 }
+
+# elevated from here on: load modules only from PowerShell's and Windows' own folders, not from ones in your profile
+$env:PSModulePath = "$PSHOME\Modules;$([Environment]::SystemDirectory)\WindowsPowerShell\v1.0\Modules"
 
 # Refuse any path whose existing parts include a junction or symbolic link (this runs elevated).
 function Assert-NoReparse([string]$Path) {

@@ -1,6 +1,7 @@
-# Installs uncoild as a per-user logon task.
+# Installs uncoild as a per-user logon task. The app's installer runs this too
+# (apps/uncoil/src-tauri/windows/installer.nsh), so most people never need to.
 #
-#   powershell -ExecutionPolicy Bypass -File scripts\install-task.ps1 [-Exe path] [-OpenRgb] [-Elevated]
+#   powershell -ExecutionPolicy Bypass -File scripts\install-task.ps1 [-Exe path] [-OpenRgb] [-Elevated] [-KeepOptions]
 #
 # -Exe defaults to the uncoild.exe next to this script (a release download), else the repository's
 # target\release\uncoild.exe (a build from source).
@@ -21,11 +22,14 @@
 #   -Elevated  Fallback: run the daemon itself elevated ("highest privileges"), as installs before this
 #              script did. Only for PCs where uncoild cannot open its devices unelevated (not seen yet). An
 #              elevated daemon runs the OpenRGB hand-off or server itself and refuses to write through junctions.
+#   -KeepOptions  Update what is there: keep the daemon's run level, and leave an existing uncoil-openrgb task
+#              as it is (turned off stays off).
 param(
     [string]$Exe = $(if (Test-Path -LiteralPath "$PSScriptRoot\uncoild.exe") { "$PSScriptRoot\uncoild.exe" } else { "$PSScriptRoot\..\target\release\uncoild.exe" }),
     [string]$User = "$env:USERDOMAIN\$env:USERNAME",
     [switch]$OpenRgb,
-    [switch]$Elevated
+    [switch]$Elevated,
+    [switch]$KeepOptions
 )
 $ErrorActionPreference = 'Stop'
 
@@ -44,6 +48,7 @@ if (-not $isAdmin) {
     $argList = "-NoProfile -ExecutionPolicy Bypass -File `"$PSCommandPath`" -Exe `"$src`" -User `"$User`""
     if ($OpenRgb) { $argList += ' -OpenRgb' }
     if ($Elevated) { $argList += ' -Elevated' }
+    if ($KeepOptions) { $argList += ' -KeepOptions' }
     $asked = Get-Date
     try {
         $p = Start-Process powershell.exe -Verb RunAs -Wait -PassThru -WindowStyle Hidden -ArgumentList $argList
@@ -68,6 +73,10 @@ if (-not $isAdmin) {
     Write-Host "the install did not run or did not finish (exit code $($p.ExitCode)); install.log was not rewritten"
     exit $(if ($p.ExitCode) { $p.ExitCode } else { 1 })
 }
+
+# From here on this runs elevated: load modules only from PowerShell's and Windows' own folders, which only
+# administrators can change, not from ones in your profile.
+$env:PSModulePath = "$PSHOME\Modules;$([Environment]::SystemDirectory)\WindowsPowerShell\v1.0\Modules"
 
 function Say([string]$Message) {
     Write-Host $Message
@@ -114,6 +123,14 @@ try {
     $name = 'uncoil'
     $openrgbTask = 'uncoil-openrgb'
     $dst = Join-Path $bin 'uncoild.exe'
+
+    $openrgbNow = Get-ScheduledTask -TaskName $openrgbTask -ErrorAction SilentlyContinue
+    $keepOpenRgb = $KeepOptions -and $openrgbNow -and -not $OpenRgb
+    $restartOpenRgb = $OpenRgb -or ($keepOpenRgb -and $openrgbNow.State -eq 'Running')
+    if ($KeepOptions) {
+        $now = Get-ScheduledTask -TaskName $name -ErrorAction SilentlyContinue
+        if ($now -and $now.Principal.RunLevel -eq 'Highest') { $Elevated = $true }
+    }
 
     # stop the running daemon (this session's only; other users' are theirs)
     foreach ($t in $name, $openrgbTask) { Stop-ScheduledTask -TaskName $t -ErrorAction SilentlyContinue }
@@ -172,14 +189,16 @@ try {
         Register-ScheduledTask -TaskName $openrgbTask -Description 'uncoil: motherboard, GPU and RAM lighting through OpenRGB (hand-off or live SDK server on 127.0.0.1)' `
             -Action $a -Trigger $t -Principal $p -Settings $s -Force | Out-Null
         Say "task '$openrgbTask' registered (elevated, at logon; last result 0 = done, 1 = off or nothing configured, 2 = failed)"
-    } elseif (Get-ScheduledTask -TaskName $openrgbTask -ErrorAction SilentlyContinue) {
+    } elseif ($keepOpenRgb) {
+        Say "task '$openrgbTask' kept as it was"
+    } elseif ($openrgbNow) {
         Unregister-ScheduledTask -TaskName $openrgbTask -Confirm:$false
         Say "task '$openrgbTask' removed (install with -OpenRgb to keep it)"
     }
 
     Start-ScheduledTask -TaskName $name
     # stopping it above ended a live OpenRGB server, so start it again too (a hand-off just runs once more)
-    if ($OpenRgb) { Start-ScheduledTask -TaskName $openrgbTask }
+    if ($restartOpenRgb) { Start-ScheduledTask -TaskName $openrgbTask }
     Say 'started'
 } catch {
     Say "install failed: $_"

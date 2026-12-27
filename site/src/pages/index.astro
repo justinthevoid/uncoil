@@ -470,17 +470,8 @@ const canonical = new URL(Astro.url.pathname, Astro.site);
 				</div>
 				<div class="install-body">
 					<h2 id="install-title">Install</h2>
-					<p class="lede-s">Three steps. The daemon has no installer; there is not much to install.</p>
+					<p class="lede-s">Two steps, one of them Synapse’s.</p>
 					<ol class="steps">
-						<li>
-							<h3>Download</h3>
-							<p>
-								From <a href={RELEASES}>GitHub Releases</a>: <code>uncoild.exe</code>, <code>install-task.ps1</code> and, if you
-								want them, the <code>uncoil.exe</code> command line and the desktop app’s installer, into one folder. Check them
-								against <code>SHA256SUMS.txt</code> (<code>Get-FileHash file</code>). Or build from source:{' '}
-								<code>cargo build --release -p uncoild</code> in a clone of the <a href={REPO}>repository</a>.
-							</p>
-						</li>
 						<li>
 							<h3>Retire Synapse</h3>
 							<p>
@@ -490,12 +481,13 @@ const canonical = new URL(Astro.url.pathname, Astro.site);
 							</p>
 						</li>
 						<li>
-							<h3>Run it at logon</h3>
-							<pre><code>powershell -ExecutionPolicy Bypass -File .\install-task.ps1</code></pre>
+							<h3>Run the installer</h3>
 							<p>
-								From the download folder (or <code>scripts\install-task.ps1</code> in a clone). Copies the executable to{' '}
-								<code>%ProgramFiles%\uncoil</code>, registers a scheduled task named <code>uncoil</code> that starts at logon, and
-								starts it now. The lighting should change within a second.
+								Download <code>uncoil-&lt;version&gt;-x64-setup.exe</code> from <a href={RELEASES}>GitHub Releases</a> and run it. One
+								administrator prompt sets up the daemon, the desktop app and the command line, and the lighting should change within
+								a second. Only want the daemon? A <a href={url('docs/getting-started/')}>script installs just that</a>, from a release
+								or from <a href={REPO}>source</a>. (Version 0.1.0’s installer has
+								only the app, so it needs the script too.)
 							</p>
 						</li>
 					</ol>

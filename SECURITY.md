@@ -172,8 +172,14 @@ The daemon's logon task runs unelevated (run level Limited). Two install options
 Installing still takes one UAC prompt, because the binary goes to `%ProgramFiles%\uncoil`, which only
 administrators can write, so no program running as you can swap it. The installer checks the copy's SHA-256
 against the source after copying and refuses an install path that runs through a junction or link. Builds
-before 0.1.0 installed to `%LOCALAPPDATA%\uncoil\bin`; the installer no longer touches that copy and only
+before 0.1.0 installed to `%LOCALAPPDATA%\uncoil\bin`; the script no longer touches that copy and only
 prints a note that it can be deleted.
+
+The app's installer (`uncoil-<version>-x64-setup.exe`) runs elevated and hands the daemon to the same script,
+so the same checks apply; the daemon goes to `%ProgramFiles%\uncoil` even if you put the app elsewhere. The
+logon task is registered for the user signed in to that session, not for the administrator who answered the
+prompt. Once elevated, both scripts load modules only from
+PowerShell's and Windows' own folders.
 
 ### Out of scope
 

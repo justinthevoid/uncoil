@@ -19,6 +19,11 @@ may change config and device-file formats; such changes are called out under **C
 
 ### Added
 
+- **One installer for everything on Windows.** `uncoil-<version>-x64-setup.exe` now sets up the lighting
+  daemon, the desktop app and the `uncoil` command line with one administrator prompt, and starts the lights.
+  Running a newer one updates all three and keeps your install options (an `uncoil-openrgb` task stays as it
+  was, on or off); uninstalling removes all three. The separate `uncoild.exe` and `install-task.ps1` remain for
+  installing without the app. `install-task.ps1` has a new `-KeepOptions` switch for updating the same way.
 - **macOS port.** `uncoild`, `uncoil` and the desktop app now build and run on macOS (macOS 11+; Audio meter
   needs macOS 14.2+), using `hidapi`'s `macos-shared-device` feature:
   - Config, status, log, journal and socket live in `~/Library/Application Support/uncoil`.
