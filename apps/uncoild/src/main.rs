@@ -20,6 +20,7 @@ mod inputs;
 mod log;
 mod openrgb;
 mod openrgb_live;
+mod pace;
 mod pipe;
 mod selfstat;
 mod winsec;
@@ -39,9 +40,13 @@ use uncoil_core::features::hw_effect::{HwEffect, Storage};
 use uncoil_core::ipc;
 use uncoil_core::layout;
 use uncoil_hid::display::{self, DisplayState};
+use uncoil_hid::hotplug;
 use uncoil_hid::transport::{self, LiveDevice};
 
-const RESCAN: Duration = Duration::from_secs(5);
+/// How often to look for other programs driving the same devices (each look lists every process).
+const CONFLICT_SCAN: Duration = Duration::from_secs(30);
+/// How often to look whether config.json changed.
+const CONFIG_CHECK: Duration = Duration::from_millis(100);
 const STATUS_EVERY: Duration = Duration::from_secs(2);
 const TICK: Duration = Duration::from_millis(33);
 /// How often a device whose prepare keeps failing is tried again (each try holds the shared device lock).
@@ -137,6 +142,7 @@ fn main() -> Result<()> {
     if std::env::args().any(|a| a == "--openrgb-once") {
         std::process::exit(openrgb::once());
     }
+    log::panics();
     // Normally unelevated; the `-Elevated` install is the fallback for PCs where HID needs it.
     let elevated = winsec::init();
     let hardened = if elevated { Some(winsec::enforce_redirection_trust()) } else { None };
@@ -237,8 +243,16 @@ fn main() -> Result<()> {
 
     let mut api = HidApi::new()?;
     let mut cfg_mtime = mtime(&Config::path());
+    let mut last_cfg_check = Instant::now();
+    let watching = hotplug::watch();
+    if !watching {
+        log::line("no device notices from the system; looking for devices every few seconds instead");
+    }
+    let mut rescan = pace::Rescan::new(watching);
+    // paths whose failure to open was logged, so a device that stays unavailable is logged once
+    let mut open_failed: HashSet<CString> = HashSet::new();
     // None: scan right away
-    let mut last_scan: Option<Instant> = None;
+    let mut last_conflict_scan: Option<Instant> = None;
     let mut last_status = Instant::now();
     let mut last_display = DisplayState::On;
     let started = unix_now();
@@ -251,7 +265,12 @@ fn main() -> Result<()> {
         prev = now;
 
         // hot-reload config
-        let m = mtime(&Config::path());
+        let m = if now.duration_since(last_cfg_check) >= CONFIG_CHECK {
+            last_cfg_check = now;
+            mtime(&Config::path())
+        } else {
+            cfg_mtime
+        };
         if m != cfg_mtime {
             cfg_mtime = m;
             // a broken file keeps what is running (logged once per change of the file)
@@ -280,9 +299,10 @@ fn main() -> Result<()> {
 
         // display fade: off -> 0, dimmed -> dim_level, on -> 1
         let ds = display::current();
+        let woke = last_display == DisplayState::Off && ds != last_display;
         if ds != last_display {
             log::line(&format!("display {}", ds.as_str()));
-            if last_display == DisplayState::Off {
+            if woke {
                 shared.wake.fetch_add(1, Ordering::Relaxed);
             }
             last_display = ds;
@@ -305,21 +325,31 @@ fn main() -> Result<()> {
         }
 
         // pick up new / replugged devices
-        if last_scan.is_none_or(|t| now.duration_since(t) >= RESCAN) {
-            last_scan = Some(now);
+        let look = rescan.due(now, hotplug::changes(), woke);
+        if let Some(look) = look {
+            if look == pace::Look::List {
+                let _ = api.refresh_devices();
+            }
             let skip = shared.open_paths.lock().unwrap().clone();
-            for cand in transport::discover(&mut api, &defs, &skip) {
+            for cand in transport::candidates(&api, &defs, &skip) {
                 let name = cand.def.name.clone();
                 let pid = cand.endpoint.product_id;
+                let path = cand.path.clone();
                 match LiveDevice::open(&api, cand) {
                     Ok(Some(dev)) => {
+                        open_failed.remove(&path);
                         log::line(&format!("opened {name} ({pid:04X}, {})", dev.endpoint.connection));
                         spawn_renderer(shared.clone(), dev);
                     }
                     Ok(None) => {} // endpoint present, nobody answering (e.g. dongle while mouse is wired)
-                    Err(e) => log::line(&format!("open {name} ({pid:04X}) failed: {e:#}")),
+                    Err(e) if open_failed.insert(path) => {
+                        log::line(&format!("open {name} ({pid:04X}) failed: {e:#}; trying again"));
+                    }
+                    Err(_) => {}
                 }
             }
+        }
+        if look == Some(pace::Look::List) {
             let unknown = transport::unknown_devices(&api, &defs);
             for u in &unknown {
                 if logged_unknown.insert(u.product_id) {
@@ -330,6 +360,9 @@ fn main() -> Result<()> {
                 }
             }
             *shared.unknown.lock().unwrap() = unknown;
+        }
+        if last_conflict_scan.is_none_or(|t| now.duration_since(t) >= CONFLICT_SCAN) {
+            last_conflict_scan = Some(now);
             // other programs driving the same devices (uncoil's own OpenRGB server does not count)
             let ours = shared.status.lock().unwrap().openrgb.ours;
             let found = conflicts::scan(ours);
@@ -337,6 +370,8 @@ fn main() -> Result<()> {
                 log::line(&l);
             }
             *shared.conflicts.lock().unwrap() = found;
+        }
+        if look.is_some() {
             // connected devices with a layout join the desk; ones that left free their spot
             let now_connected = shared.registry.connected_ids();
             if now_connected != connected {
@@ -397,6 +432,7 @@ fn spawn_renderer(shared: Arc<Shared>, mut dev: LiveDevice) {
             let streams = def.streams_frames();
             let names: Vec<Vec<String>> = def.matrix.as_ref().map(|m| m.names.clone()).unwrap_or_default();
             let mut dark_frames = 0u32;
+            let mut shown = pace::Shown::default();
             let mut frames = 0u32;
             let mut fps_window = Instant::now();
             loop {
@@ -421,17 +457,16 @@ fn spawn_renderer(shared: Arc<Shared>, mut dev: LiveDevice) {
                 let w = shared.wake.load(Ordering::Relaxed);
                 if w != wake {
                     wake = w;
-                    match &hw {
-                        Some(e) => {
-                            if let Err(e) = apply_hw(&mut dev, e) {
-                                log::line(&format!("firmware effect on {} after wake failed: {e:#}", dev.def.name));
-                            }
-                        }
-                        None => needs_prepare = true,
+                    if hw.is_some() {
+                        // count it as dark, so the effect is applied again below, and tried until it goes through
+                        hw_dark = true;
+                    } else {
+                        needs_prepare = true;
                     }
                 }
                 if needs_prepare && hw.is_none() && (!prepare_failing || last_prepare.elapsed() >= PREPARE_RETRY) {
                     last_prepare = Instant::now();
+                    shown.forget();
                     let res = dev.prepare();
                     if matches!(res, Ok(uncoil_core::proto::Status::Ok)) {
                         needs_prepare = false;
@@ -462,6 +497,7 @@ fn spawn_renderer(shared: Arc<Shared>, mut dev: LiveDevice) {
                     }
                 }
                 if let Some(e) = &hw {
+                    shown.forget();
                     // firmware effect: just follow the display (off while it is off)
                     // only a change that went through counts, so a failed one is tried again next tick
                     if dark != hw_dark {
@@ -486,15 +522,30 @@ fn spawn_renderer(shared: Arc<Shared>, mut dev: LiveDevice) {
                     let desk = shared.inputs.desk();
                     let inputs = desk.inputs(&presses, shared.inputs.audio());
                     let frame = cfg.effect.at_with(t, cfg.saturation, cfg.brightness * level, &inputs);
-                    let res =
-                        dev.send_frame(|r, c| match positions.get(r).and_then(|row| row.get(c)).copied().flatten() {
+                    let (rows, cols) = def.matrix.as_ref().map_or((0, 0), |m| (m.rows, m.cols));
+                    let slots = (0..rows).flat_map(|r| (0..cols).map(move |c| (r, c)));
+                    let colors: Vec<[u8; 3]> = slots
+                        .map(|(r, c)| match positions.get(r).and_then(|row| row.get(c)).copied().flatten() {
                             Some((x, y)) => frame.color_led(&def.id, &names[r][c], x, y).bytes(),
                             None => [0, 0, 0],
-                        });
+                        })
+                        .collect();
+                    // the device holds its last frame, so one it already shows is only repeated now and then
+                    let res = if dark || shown.needs(&colors, start) {
+                        dev.send_frame(|r, c| colors[r * cols + c]).map(Some)
+                    } else {
+                        Ok(None)
+                    };
                     match res {
-                        Ok(sent) => {
+                        Ok(None) => {}
+                        Ok(Some(sent)) => {
                             frames += sent as u32;
                             dark_frames += (dark && sent) as u32;
+                            if sent {
+                                shown.sent(colors, start);
+                            } else {
+                                shown.forget();
+                            }
                         }
                         Err(e) => {
                             log::line(&format!("lost {} ({e:#})", dev.def.name));

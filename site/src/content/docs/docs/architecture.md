@@ -23,18 +23,20 @@ On the maintainer's PC it is a 1.4 MB executable (1,402,880 bytes, 2026-10-07) t
 under 1% of one core while animating (memory and CPU measured on an earlier build).
 
 - **Main loop** (every 33 ms; every 250 ms while the lights are faded out): watches the config file's
-  modification time and reloads it, follows the display state and steps the fade level, rescans for new or
-  replugged devices every 5 seconds (and, at the same time, for other programs that drive the same devices),
+  modification time and reloads it, follows the display state and steps the fade level, lists the devices
+  again when Windows says one was plugged in or removed (and once a minute regardless), tries known devices
+  that did not answer every 5 seconds, looks for other programs that drive the same devices every 30 seconds,
   and writes the status file every 2 seconds.
 - **One thread per device** renders the shared effect at the configured `fps`: it evaluates the effect at each
-  LED's desk position and sends the frame row by row. Device positions are recomputed only when the config
-  or the set of connected devices changes. When a device stops answering, its thread ends and the next rescan
-  picks it up again.
+  LED's desk position and sends the frame row by row. A frame the device already shows (a static color, lights
+  off) is only repeated once a second, so its `fps` in the status file drops to about 1. Device positions are recomputed only when the config
+  or the set of connected devices changes. When a device stops answering, its thread ends and the main loop
+  picks it up again within a few seconds.
 - **The shared device lock:** every request to a Razer device runs under the named lock OpenRGB uses
   (`Global\RazerLinkReadWriteGuardMutex`; Razer's own software appears to share it), so two programs never mix
   their reports on one device. uncoil waits at most 25 ms for it: a frame is skipped, and a command is tried
   once more and then fails with "another program is talking to … right now".
-- **Conflict notice:** at every rescan the daemon compares running programs' image names (nothing else)
+- **Conflict notice:** every 30 seconds the daemon compares running programs' image names (nothing else)
   against a short list: Razer Synapse, the Razer Chroma SDK services, OpenRGB (unless it is uncoil's own live
   server) and SignalRGB. Matches go into the status file as `conflicts`, are logged once, and the app shows a
   notice.

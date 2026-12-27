@@ -62,7 +62,7 @@ and the keyboard may be put back into driver mode. Pick one.
 :::
 
 uncoil notices when Synapse, Razer's Chroma SDK services, OpenRGB or SignalRGB is running (by process name,
-every 5 seconds), notes it once in its log and shows a notice in the app and in `uncoil status`. It also takes
+every 30 seconds), notes it once in its log and shows a notice in the app and in `uncoil status`. It also takes
 the same device lock as OpenRGB and, apparently, Razer's software, so their reports never get mixed up with
 uncoil's on one device; when another program holds it, uncoil skips a frame, or a command fails with "another
 program is talking to … right now" and can simply be tried again.

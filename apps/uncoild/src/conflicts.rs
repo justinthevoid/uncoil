@@ -1,6 +1,6 @@
 //! Other programs that drive the same devices: Razer's own software, OpenRGB, SignalRGB. Two programs sending
 //! lighting to one device make it flicker between them, and key map or DPI writes can land on top of each
-//! other. The daemon looks for them at every device rescan and publishes what it finds as
+//! other. The daemon looks for them every 30 seconds and publishes what it finds as
 //! `status.conflicts` (the app shows a notice).
 //!
 //! Privacy: only process image names are read (a Toolhelp process snapshot), compared against the table

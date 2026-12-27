@@ -142,7 +142,7 @@ own software) around every request it sends a Razer device, so two programs neve
 device. It waits at most 25 ms for it: a lighting frame is skipped, and a command is tried once more and then
 fails with "another program is talking to … right now". The lighting still fights: two programs sending
 colours to one device make it flicker between them. So uncoil also looks for Razer Synapse, Razer's Chroma SDK
-services, OpenRGB and SignalRGB by process name every 5 seconds, logs each once and shows a notice in the app
+services, OpenRGB and SignalRGB by process name every 30 seconds, logs each once and shows a notice in the app
 (and in `uncoil status`). OpenRGB started by uncoil's own live mode doesn't count.
 
 ```powershell

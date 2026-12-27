@@ -51,11 +51,10 @@ fn interface_key(path: &CStr) -> String {
     format!("{ids}#{instance}")
 }
 
-/// Find every known device endpoint currently attached, skipping paths already open. A device matches on
-/// its interface plus any accepted (usage page, usage); when several collections of one interface match,
+/// Find every known device endpoint in `api`'s device list, skipping paths already open. The caller refreshes
+/// that list (`HidApi::refresh_devices`) when devices may have changed. A device matches on its interface plus any accepted (usage page, usage); when several collections of one interface match,
 /// only the best-ranked one is used, and none when one of them is already open.
-pub fn discover(api: &mut HidApi, defs: &[Arc<DeviceDef>], skip: &HashSet<CString>) -> Vec<Candidate> {
-    let _ = api.refresh_devices();
+pub fn candidates(api: &HidApi, defs: &[Arc<DeviceDef>], skip: &HashSet<CString>) -> Vec<Candidate> {
     // (device id, interface key) -> (rank, candidate)
     let mut best: BTreeMap<String, (usize, Candidate)> = BTreeMap::new();
     let mut busy: HashSet<String> = HashSet::new();
@@ -80,8 +79,8 @@ pub fn discover(api: &mut HidApi, defs: &[Arc<DeviceDef>], skip: &HashSet<CStrin
     best.into_iter().filter(|(k, _)| !busy.contains(k)).map(|(_, (_, c))| c).collect()
 }
 
-/// Razer devices (vendor 0x1532) on the bus that no definition knows, with their interface numbers. Call
-/// after [`discover`] (which refreshes the device list).
+/// Razer devices (vendor 0x1532) on the bus that no definition knows, with their interface numbers
+/// (from `api`'s device list, like [`candidates`]).
 pub fn unknown_devices(api: &HidApi, defs: &[Arc<DeviceDef>]) -> Vec<UnknownDevice> {
     let mut found: BTreeMap<u16, BTreeSet<u8>> = BTreeMap::new();
     for info in api.device_list() {

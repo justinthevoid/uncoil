@@ -47,12 +47,14 @@ hand-off or the server itself.
 | `crates/uncoil-core/src/config.rs` | `Config` (`config.json`) and `Status` (`status.json`) | reads / writes those files |
 | `crates/uncoil-core/src/scancode.rs` | scan code to layout shape name (reactive effects) | none |
 | `crates/uncoil-hid/src/display.rs` | display power state: `GUID_CONSOLE_DISPLAY_STATE` on a hidden window (Windows); IOKit power notifications plus `CGGetActiveDisplayList` / `CGDisplayIsAsleep` safety-net timer with `AtomicU32` root port (macOS) | Windows / macOS |
+| `crates/uncoil-hid/src/hotplug.rs` | counts Windows' notices that a HID device arrived or left (`CM_Register_Notification`); no notices elsewhere, so the daemon lists every 5 s there | Windows |
 | `crates/uncoil-hid/src/keys.rs`, `audio.rs`, `audio_macos.m` | key press listener (Windows Raw Input; macOS non-seizing `IOHIDManager` gated by `IOHIDCheckAccess`), audio peak meter (Windows WASAPI; macOS 14.2+ Core Audio Process Tap compiled via `build.rs` with `clang -arch <arch> -mmacosx-version-min=11.0`, scalar peak only, 5 s reopen throttle) | OS input / audio |
 | `apps/uncoild/src/inputs.rs` | press buffer (positions only), listener start/stop (desk geometry: `uncoil_core::layout::Desk`) | via `uncoil-hid` |
 | `crates/uncoil-hid/src/transport.rs` | `LiveDevice`: frames, quirks, and `query()` (send + matching reply, busy/new retry) implementing `Transport` | HID (`hidapi`, `macos-shared-device` on macOS) |
 | `crates/uncoil-hid/src/guard.rs` | the Razer device lock other programs share (`Global\RazerLinkReadWriteGuardMutex`), taken around every request and reply on Windows; no-op outside Windows (see [Sharing devices](#sharing-devices-with-other-programs)) | Windows mutex |
 | `crates/uncoil-openrgb` | a small OpenRGB SDK client: std only, blocking TCP, connects to `127.0.0.1` only; see [Live OpenRGB](#live-openrgb) | TCP (localhost) |
-| `apps/uncoild/src/main.rs` | main loop (config reload, display fade, rescan, conflict scan, status), one renderer thread per device; the control pipe doubles as the single-instance lock; `--fake`, `--openrgb-once` | everything above |
+| `apps/uncoild/src/main.rs` | main loop (config reload, display fade, device listing, conflict scan, status), one renderer thread per device; the control pipe doubles as the single-instance lock; `--fake`, `--openrgb-once` | everything above |
+| `apps/uncoild/src/pace.rs` | when to list devices again, and which frames a device already shows | none |
 | `apps/uncoild/src/log.rs`, `selfstat.rs` | the log (trimmed past 256 KB, under `Config::state_dir()`), the daemon's own memory / CPU / size (Windows `GetProcessMemoryInfo`/`GetProcessTimes`; macOS `proc_pid_rusage`/`getrusage`) | files |
 | `apps/uncoild/src/openrgb.rs` | the OpenRGB task's side: the hardware hand-off (targets from `openrgb.devices`, plain names only) or the live SDK server (`OpenRGB.json` merged and written, OpenRGB started on 127.0.0.1 in a kill-on-close job); `taskkill` scoped to the current session on Windows (never force-killed on Unix/macOS); OpenRGB given the admin-only `--config` folder (`%ProgramData%\uncoil\openrgb` on Windows). OpenRGB integration is unavailable on macOS | process launch, one settings file |
 | `apps/uncoild/src/openrgb_live.rs` | the daemon's live OpenRGB client thread: which OpenRGB devices to drive, their desk devices, a frame per tick, `status.openrgb` | via `uncoil-openrgb` |
@@ -193,8 +195,8 @@ the first listed wins and only one is opened.
 
 ### Unknown Razer devices
 
-On every rescan the daemon lists HID devices with Razer's vendor id (0x1532) that no definition knows,
-logs each product id once, and publishes them as `status.unknown_devices` (`[{product_id, interfaces}]`).
+Whenever it lists the devices (see [Finding devices](#finding-devices)) the daemon looks for HID devices
+with Razer's vendor id (0x1532) that no definition knows, logs each product id once, and publishes them as `status.unknown_devices` (`[{product_id, interfaces}]`).
 
 ## The control pipe
 
@@ -294,6 +296,19 @@ created by `scripts/setup-macos-signing.sh` when present, else ad-hoc), installs
 `~/Library/LaunchAgents/io.github.justinthevoid.uncoil.daemon.plist`. Wrapping the daemon in an app bundle
 gives macOS TCC a stable identity for Input Monitoring and System Audio Recording Only permissions.
 
+## Finding devices
+
+Listing the HID bus opens every HID device on the PC and reads its strings. On the maintainer's PC (66 HID
+collections, 43 of them Razer's) that took 479 ms and 16 ms of CPU, on the thread that also runs the display
+fade (measured 2026-12-27). So the daemon lists only when Windows says a HID device arrived or left
+(`uncoil_hid::hotplug`), half a second after the first notice of a burst; after the display wakes; and once
+a minute in case a notice was missed. Without notices it lists every 5 s. Devices already listed but not
+open (a receiver whose mouse is on its cable, a device another program held) are tried every 5 s from the
+last list. `apps/uncoild/src/pace.rs` decides all of this and is unit-tested.
+
+A renderer also skips a frame that is equal to the last one the device took in full, except once a second:
+the device may have been reset meanwhile, and a failed send is how the daemon learns it is gone.
+
 ## Commands run between frames
 
 Each renderer thread waits for its next frame in `recv_timeout` on its job queue instead of `sleep`. A job
@@ -310,8 +325,8 @@ A device seen on two endpoints at once (cable and dongle) has two device threads
 serves commands; the second waits as a backup and takes over only when the first goes away.
 
 Firmware effects replace streamed frames: after `effect.hw` the renderer stops sending frames, re-applies
-the effect after the PC wakes, turns it off while the display is off, and checks every 2 s that the device
-is still there. Any config change (or `effect.software`) brings back the software effect.
+the effect after the PC wakes (until the device takes it), turns it off while the display is off, and checks
+every 2 s that the device is still there. Any config change (or `effect.software`) brings back the software effect.
 
 ## Sharing devices with other programs
 
@@ -336,8 +351,8 @@ create it, or, failing both, logs `Razer device lock unavailable (…); running 
 A device thread that already holds a turn may take it again, so nested calls on one device thread are fine.
 
 **Conflict detection.** The lock keeps reports apart, but two programs sending colours to one device still
-make it flicker between them, and key map or DPI writes can land on top of each other. At every rescan
-(every 5 s) the main loop takes a Toolhelp process snapshot and compares only the image names against a
+make it flicker between them, and key map or DPI writes can land on top of each other. Every 30 s
+the main loop takes a Toolhelp process snapshot and compares only the image names against a
 fixed table; nothing else about other processes is read, and only the matching program's name is kept:
 
 | program | image names |
