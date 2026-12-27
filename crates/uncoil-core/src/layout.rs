@@ -587,7 +587,7 @@ mod tests {
     #[test]
     fn desk_inputs_populates_device_bounds() {
         let defs = builtin();
-        let desk = Desk::new(&defs, &HashMap::new(), |_| false);
+        let desk = Desk::new(&defs, &HashMap::new(), is_reference);
         let inputs = desk.inputs(&[], 0.0);
         let expected: Vec<(String, Bounds)> = desk
             .devices
@@ -595,7 +595,7 @@ mod tests {
             .map(|(_, p)| (p.id.clone(), Bounds { min_x: p.x, min_y: p.y, max_x: p.x + p.w, max_y: p.y + p.h }))
             .collect();
         assert_eq!(inputs.device_bounds, expected.as_slice());
-        assert_eq!(inputs.device_bounds.len(), desk.devices.len());
+        assert_eq!(inputs.device_bounds.len(), 3);
     }
 
     /// A made-up experimental keyboard or mouse with a one-LED layout.
