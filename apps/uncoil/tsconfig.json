@@ -11,5 +11,6 @@
 		"strict": true,
 		"moduleResolution": "bundler"
 	},
+	"contentMappers": [{ "package": "@sveltejs/ts-content-mapper", "include": ["src/**/*"] }],
 	"exclude": ["build", "node_modules", "src-tauri", ".svelte-kit/output"]
 }
