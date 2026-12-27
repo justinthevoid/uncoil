@@ -56,6 +56,9 @@ to change something and closed again (or kept in the tray / menu bar, if you lik
   mode and the screen's brightness, and save a device's own (firmware) effect. These write to the device's own
   memory, so they keep working without uncoil. Every such write needs an explicit confirmation (`--write` on
   the command line) and is logged; settings that can be read back are, and the result says so.
+- **Macros,** stored in the keyboard or mouse: key presses, mouse clicks, the wheel and pauses, typed or
+  recorded in the app, and played by any key you give them to. Not confirmed on real hardware yet, so uncoil
+  first checks that the device's macro memory reads sensibly.
 - **Mouse settings:** DPI, DPI stages, polling rate, battery level, sleep timer and low-battery warning on
   mice whose device file lists them, using OpenRazer's shared mouse commands. DPI, stages and the poll rate
   are confirmed on the Basilisk V3 Pro (2026-10-07); the battery and sleep settings are not yet, so uncoil
@@ -71,7 +74,7 @@ to change something and closed again (or kept in the tray / menu bar, if you lik
 - **Leaves the firmware in charge.** Devices are kept in normal mode, so Fn keys, media keys and the volume
   dial work even when uncoil isn't running.
 - **A command line,** `uncoil`, for status, devices, key maps (with TOML backups), the dial, the screen,
-  firmware effects, DPI, polling rate, power, the scroll wheel (`uncoil scroll`) and device info
+  firmware effects, DPI, polling rate, power, the scroll wheel (`uncoil scroll`), macros (`uncoil macro`) and device info
   (`uncoil info`: firmware, layout, colour). Run `uncoil help` for the full list.
 - **Optional, off by default: the rest of the PC through [OpenRGB](https://openrgb.org)** (motherboard, GPU,
   RAM), if it is installed at `C:\Program Files\OpenRGB`, with `openrgb.mode`:
@@ -208,7 +211,7 @@ Anything uncoil wrote into a device's own memory (key maps, a saved firmware eff
 | `%APPDATA%\uncoil\app.json` | the desktop app's own preferences (tray, start with Windows, battery notifications); the daemon never reads it |
 | `%LOCALAPPDATA%\uncoil\status.json` | live device and engine status, read by the app |
 | `%LOCALAPPDATA%\uncoil\uncoild.log` | daemon log, trimmed at 256 KB |
-| `%LOCALAPPDATA%\uncoil\onboard-writes.jsonl` | one line per write to a device's memory; `keymap reset` restores from it |
+| `%LOCALAPPDATA%\uncoil\onboard-writes.jsonl` | one line per write to a device's memory; `keymap reset` restores from it. It holds the steps of macros you save or delete |
 | `%ProgramFiles%\uncoil\uncoild.exe` | the installed daemon (and `install.log`, what the last install did), next to the app and the CLI |
 | `%ProgramData%\uncoil\openrgb` | OpenRGB's settings (`OpenRGB.json`) for the hand-off or the live server, administrators only (`-OpenRgb` or `-Elevated` installs) |
 

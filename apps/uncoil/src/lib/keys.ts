@@ -116,11 +116,20 @@ const ACRONYMS = /\b(dpi|oled|usb|led|kp)\b/g;
 const title = (s: string) =>
 	s.toLowerCase().replace(/_/g, ' ').replace(ACRONYMS, (m) => m.toUpperCase()).replace(/^\w/, (c) => c.toUpperCase());
 
+/** How a key plays a macro, by key map function. */
+export const MACRO_MODES = [
+	{ value: 3, label: 'Once' },
+	{ value: 4, label: 'While held' },
+	{ value: 5, label: 'On and off' }
+];
+
 /** A parsed spec, as the editor's form holds it. */
 export type Mapping =
 	| { type: 'key'; key: string; mods: string[] }
 	| { type: 'button'; button: number }
 	| { type: 'off' }
+	/** `mode`: 3 plays it `times` times, 4 while held, 5 until pressed again. */
+	| { type: 'macro'; id: number; mode: number; times: number }
 	| { type: 'other'; spec: string };
 
 export function parseSpec(spec: string): Mapping {
@@ -138,6 +147,11 @@ export function parseSpec(spec: string): Mapping {
 		case 'none':
 		case 'disabled':
 			return { type: 'off' };
+		case 'macro': {
+			const [mode, hi, lo, times] = rest.map(Number);
+			const id = hi * 256 + lo;
+			return id > 0 && rest.length === (mode === 3 ? 4 : 3) && MACRO_MODES.some((m) => m.value === mode) ? { type: 'macro', id, mode, times: times ?? 1 } : { type: 'other', spec };
+		}
 		default:
 			return { type: 'other', spec };
 	}
@@ -151,6 +165,8 @@ export function toSpec(m: Mapping): string {
 			return `button ${m.button}`;
 		case 'off':
 			return 'off';
+		case 'macro':
+			return ['macro', m.mode, m.id >> 8, m.id & 255, ...(m.mode === 3 ? [m.times] : [])].join(' ');
 		case 'other':
 			return m.spec;
 	}
@@ -165,6 +181,10 @@ export function describeFunction(spec: string, device?: string | null): string {
 		if (m.key === 'NONE' && !m.mods.length) return 'empty key code (does nothing)';
 		const mods = m.mods.map((x) => x[0].toUpperCase() + title(x.slice(1)));
 		return [...mods, ...(m.key === 'NONE' ? [] : [title(m.key)])].join('+');
+	}
+	if (m.type === 'macro') {
+		const how = m.mode === 4 ? ' while held' : m.mode === 5 ? ' until pressed again' : m.times > 1 ? `, ${m.times} times` : '';
+		return `plays macro ${m.id}${how}`;
 	}
 	const [head, n] = spec.split(/\s+/);
 	if (head === 'razer') {
@@ -184,6 +204,7 @@ export function shortLabel(spec: string, device?: string | null): string {
 		const base = SHORT[m.key] ?? (m.key.length <= 4 ? m.key : title(m.key).slice(0, 5));
 		return m.mods.length ? `${m.mods.map((x) => x[1].toUpperCase()).join('')}+${base}` : base;
 	}
+	if (m.type === 'macro') return `Mac ${m.id}`;
 	const [head, n] = spec.split(/\s+/);
 	if (head === 'razer') return (device ? RAZER_CAPS[device]?.[Number(n)] : undefined) ?? `Rz${n}`;
 	if (head === 'dpi') return 'DPI';
@@ -254,6 +275,8 @@ export function actionName(spec: string, description: string, device?: string | 
 			return n === 4 ? 'Next profile' : 'Profile switch';
 		case 'shortcut':
 			return 'Scroll wheel mode';
+		case 'macro':
+			return description[0].toUpperCase() + description.slice(1);
 		case 'off':
 			return 'Does nothing';
 		default: {

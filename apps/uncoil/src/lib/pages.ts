@@ -1,7 +1,7 @@
 // One name per page, used by the rail, the page title and the "engine isn't answering" notice, so they
 // can't drift apart.
 
-export type PageId = 'lighting' | 'studio' | 'looks' | 'pc' | 'devices' | 'keys' | 'buttons' | 'performance' | 'power' | 'dial' | 'effects' | 'info' | 'settings' | 'app' | 'about';
+export type PageId = 'lighting' | 'studio' | 'looks' | 'pc' | 'devices' | 'keys' | 'buttons' | 'macros' | 'performance' | 'power' | 'dial' | 'effects' | 'info' | 'settings' | 'app' | 'about';
 
 export interface Page {
 	/** Rail label, and the page title unless `title` says otherwise. */
@@ -19,6 +19,7 @@ export const PAGES: Record<PageId, Page> = {
 	devices: { label: 'Devices' },
 	keys: { label: 'Keys', subject: 'Key remapping' },
 	buttons: { label: 'Buttons', subject: 'Button remapping' },
+	macros: { label: 'Macros' },
 	performance: { label: 'Performance' },
 	power: { label: 'Battery & sleep' },
 	dial: { label: 'Dial & screen' },

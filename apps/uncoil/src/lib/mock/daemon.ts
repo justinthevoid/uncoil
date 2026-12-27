@@ -22,11 +22,13 @@ import perfDeathAdder from './daemon/performance-deathadder.json';
 import powerMouse from './daemon/power-mouse.json';
 import powerDeathAdder from './daemon/power-deathadder.json';
 import scrollMouse from './daemon/scroll-mouse.json';
+import macroList from './daemon/macros.json';
+import macroCopy from './daemon/macro.json';
 import infoKeyboard from './daemon/info-keyboard.json';
 import infoMouse from './daemon/info-mouse.json';
 import infoDeathAdder from './daemon/info-deathadder.json';
-import type { Capabilities, DeviceDetails, DeviceInfo, DialState, Dpi, Feature, FeatureCheck, KeyMapping, Layer, OledState, PerformanceState, PowerState, ScrollState } from '../types';
-import { describeFunction } from '../keys';
+import type { Capabilities, DeviceDetails, DeviceInfo, DialState, Dpi, Feature, FeatureCheck, KeyMapping, Layer, MacroEntry, MacroList, OledState, PerformanceState, PowerState, ScrollState } from '../types';
+import { describeFunction, parseSpec } from '../keys';
 import type { DaemonFailure, ErrorCode } from '../api';
 
 const KB = 'razer-blackwidow-v4-pro-75';
@@ -50,6 +52,7 @@ const state = {
 	dial: structuredClone(dialState) as DialState,
 	oled: structuredClone(oledState) as OledState,
 	scroll: { [MOUSE]: structuredClone(scrollMouse) } as Record<string, ScrollState>,
+	macros: { [KB]: [structuredClone(macroCopy)], [MOUSE]: [structuredClone(macroCopy)] } as Record<string, MacroEntry[]>,
 	info: { [KB]: infoKeyboard, [MOUSE]: infoMouse, [DA]: infoDeathAdder } as Record<string, DeviceDetails>
 };
 
@@ -304,6 +307,42 @@ export async function mockDaemon(cmd: string, device: string | null, args: Recor
 				sc[k] = args[k] === true;
 			}
 			return write(before, structuredClone(sc));
+		}
+		case 'macro.list': {
+			const dev = resolve(device);
+			needs(dev, 'macros');
+			const macros = state.macros[dev].map(({ id, name, size }) => ({ id, name, size }));
+			return { ...structuredClone(macroList), macros } satisfies MacroList;
+		}
+		case 'macro.get': {
+			const m = state.macros[resolve(device)].find((x) => x.id === args.id);
+			if (!m) throw fail(`the device has no macro ${args.id}`);
+			return structuredClone(m);
+		}
+		case 'macro.create':
+		case 'macro.replace':
+		case 'macro.delete': {
+			const dev = resolve(device);
+			needs(dev, 'macros');
+			needWrite(args, dev);
+			gate(dev, 'macros');
+			const all = state.macros[dev];
+			const before = structuredClone(all.find((x) => x.id === args.id) ?? null);
+			if (cmd !== 'macro.create' && !before) throw fail(`the device has no macro ${args.id}`);
+			if (cmd === 'macro.delete') {
+				const user = Object.values(state.keymap[dev]).flat().find((k) => { const f = parseSpec(k.function); return f.type === 'macro' && f.id === args.id; });
+				if (user) throw fail(`macro ${args.id} is still used by ${user.name} (${user.layer} layer, profile 1). Give that something else to do first.`);
+				state.macros[dev] = all.filter((x) => x.id !== args.id);
+				return write<MacroEntry | null>(before, null);
+			}
+			const lines = String(args.steps).split(/[,\n]/).map((x) => x.trim()).filter(Boolean);
+			const bad = lines.find((x) => !/^(tap|down|up|click|press|release|wheel|wait)\s+\S/i.test(x));
+			if (bad) throw fail(`unknown step \`${bad}\` (tap, down, up, click, press, release, wheel, wait)`);
+			let id = Number(args.id ?? 1);
+			if (!before) while (all.some((x) => x.id === id)) id++;
+			const after: MacroEntry = { id, name: String(args.name ?? before?.name).trim(), size: lines.length * 6, steps: lines.join(', ') };
+			state.macros[dev] = [...all.filter((x) => x.id !== id), after].sort((a, b) => a.id - b.id);
+			return write<MacroEntry | null>(before, structuredClone(after));
 		}
 		case 'info.get':
 			return structuredClone(state.info[resolve(device)] ?? { firmware: null, layout: null, layout_code: null, variant: null });

@@ -263,7 +263,7 @@ export interface UnknownDevice {
 
 // ---- control pipe (uncoil_core::ipc). Keep in sync with crates/uncoil-core/src/{ipc,features/*}.rs ----
 
-export type Feature = 'lighting' | 'hw_effects' | 'keymap' | 'profiles' | 'dial' | 'oled' | 'dpi' | 'poll_rate' | 'power' | 'scroll';
+export type Feature = 'lighting' | 'hw_effects' | 'keymap' | 'profiles' | 'dial' | 'oled' | 'dpi' | 'poll_rate' | 'power' | 'scroll' | 'macros';
 /** `experimental`: set up from OpenRazer/OpenRGB data, not yet confirmed on real hardware. */
 export type Support = 'supported' | 'experimental';
 /** A read-only check that gates onboard writes on experimental devices. Supported devices: `not_needed`. */
@@ -405,6 +405,21 @@ export interface ScrollState {
 	mode: 'tactile' | 'free_spin' | 'precision_tactile' | null;
 	acceleration: boolean | null;
 	smart_reel: boolean | null;
+}
+
+/** `macro.list`. */
+export interface MacroList {
+	storage: { max_macros: number; total_bytes: number; free_bytes: number; recyclable_bytes: number };
+	macros: { id: number; name: string; size: number }[];
+}
+
+/** `macro.get`, and before/after in macro writes. */
+export interface MacroEntry {
+	id: number;
+	name: string;
+	size: number;
+	/** e.g. "tap LCTRL+C, wait 50"; null when it holds steps uncoil can't show. */
+	steps: string | null;
 }
 
 /** `info.get` (any device, read-only). null = not reported. */

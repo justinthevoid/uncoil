@@ -16,9 +16,9 @@
 	import { pipe, loadDevices, errorText, experimentalBadge } from '#lib/daemon.svelte.ts';
 	import { deskSources } from '#lib/state.svelte.ts';
 	import { locked } from '#lib/checks.ts';
-	import { GEL_NAMES, KEY_GROUPS, actionName, MODIFIERS, MOUSE_BUTTONS, describeFunction, gelFor, keyTitle, parseSpec, shortLabel, toSpec, type Gel, type Mapping } from '#lib/keys.ts';
+	import { GEL_NAMES, KEY_GROUPS, actionName, MACRO_MODES, MODIFIERS, MOUSE_BUTTONS, describeFunction, gelFor, keyTitle, parseSpec, shortLabel, toSpec, type Gel, type Mapping } from '#lib/keys.ts';
 	import { ms } from '#lib/motion.ts';
-	import type { Capabilities, Config, DeskDevice, FeatureCheck, KeyMapping, Layer, WriteResult } from '#lib/types.ts';
+	import type { Capabilities, Config, DeskDevice, FeatureCheck, KeyMapping, Layer, MacroList, WriteResult } from '#lib/types.ts';
 
 	let { config, deviceId }: { config: Config; deviceId: string } = $props();
 
@@ -91,7 +91,22 @@
 	/** Does this key do something other than its normal job on the layer shown? */
 	const changed = (k: KeyMapping) => (layer === 'normal' ? /^(razer|media|macro|off|power|profile|dpi|lighting|shortcut)\b/.test(k.function) : normalById.get(k.key) !== k.function);
 	const gelOf = (k: KeyMapping): Gel | null => gelFor(k.function, changed(k), deviceId);
-	const action = (k: { function: string; description: string }) => actionName(k.function, k.description, deviceId);
+	const action = (k: { function: string; description: string }) => {
+		const m = parseSpec(k.function);
+		const text = actionName(k.function, k.description, deviceId);
+		const name = m.type === 'macro' ? macros.find((x) => x.id === m.id)?.name : undefined;
+		return name ? text.replace(/macro \d+/, `“${name}”`) : text;
+	};
+
+	/** The macros stored in the device, to pick from. A device that can't list them offers none. */
+	let macros = $state<MacroList['macros']>([]);
+	$effect(() => {
+		const id = deviceId;
+		if (!device?.features.includes('macros')) return;
+		daemon<MacroList>('macro.list', id)
+			.then((l) => (macros = l.macros))
+			.catch(() => (macros = []));
+	});
 	const layers = $derived(caps?.keymap_layers ?? ['normal', 'hypershift']);
 
 	// Experimental devices: remapping stays off until the read-only keymap check passes.
@@ -139,16 +154,18 @@
 	const draftSpec = $derived(toSpec(draft));
 	const dirty = $derived(!!selected && draft.type !== 'other' && draftSpec !== selected.function);
 
+	const macroSpec = (id: number) => toSpec({ type: 'macro', id, mode: 3, times: 1 });
 	type Option = { spec: string; label: string; group: string };
-	const OPTIONS: Option[] = [
+	const OPTIONS = $derived<Option[]>([
 		{ spec: 'key PRINT_SCREEN', label: 'Print screen', group: 'Common' },
 		{ spec: 'key MUTE', label: 'Mute', group: 'Common' },
 		{ spec: 'key VOLUME_UP', label: 'Volume up', group: 'Common' },
 		{ spec: 'key VOLUME_DOWN', label: 'Volume down', group: 'Common' },
 		{ spec: 'off', label: 'Do nothing', group: 'Common' },
+		...macros.map((m) => ({ spec: macroSpec(m.id), label: m.name || `Macro ${m.id}`, group: 'Macros' })),
 		...MOUSE_BUTTONS.map((b) => ({ spec: `button ${b.value}`, label: b.label, group: 'Mouse' })),
 		...KEY_GROUPS.flatMap((g) => g.keys.map((k) => ({ spec: `key ${k}`, label: describeFunction(`key ${k}`), group: g.label })))
-	];
+	]);
 	let query = $state('');
 	const filtered = $derived.by(() => {
 		const q = query.trim().toLowerCase();
@@ -157,7 +174,7 @@
 		for (const o of list) groups.set(o.group, [...(groups.get(o.group) ?? []), o]);
 		return [...groups];
 	});
-	const draftBase = $derived(draft.type === 'key' ? `key ${draft.key}` : toSpec(draft));
+	const draftBase = $derived(draft.type === 'key' ? `key ${draft.key}` : draft.type === 'macro' ? macroSpec(draft.id) : toSpec(draft));
 	function choose(spec: string) {
 		const m = parseSpec(spec);
 		draft = m.type === 'key' && draft.type === 'key' ? { ...m, mods: draft.mods } : m;
@@ -317,13 +334,19 @@
 									{/each}
 								</div>
 							</div>
+						{:else if draft.type === 'macro'}
+							{@const m = draft}
+							<div class="mods-wrap">
+								<p class="label">Play it</p>
+								<Segmented label="Play it" options={MACRO_MODES.map((o) => ({ ...o, value: String(o.value) }))} value={String(m.mode)} onchange={(mode) => (draft = { ...m, mode: Number(mode) })} />
+							</div>
 						{:else if draft.type === 'other'}
-							<p class="note">This key uses a kind of action uncoil can't edit yet (macro, DPI, profile or a Synapse-only key). Pick something above to replace it.</p>
+							<p class="note">This key uses a kind of action uncoil can't edit yet (DPI, profile or a Synapse-only key). Pick something above to replace it.</p>
 						{/if}
 						</fieldset>
 
 						{#if dirty}
-							<p class="now" in:fade={{ duration: ms(140) }}><span class="label">Will do</span>{actionName(draftSpec, describeFunction(draftSpec, deviceId), deviceId)}</p>
+							<p class="now" in:fade={{ duration: ms(140) }}><span class="label">Will do</span>{action({ function: draftSpec, description: describeFunction(draftSpec, deviceId) })}</p>
 						{/if}
 
 						<div class="actions">

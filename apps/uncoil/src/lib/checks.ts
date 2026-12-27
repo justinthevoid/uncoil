@@ -24,7 +24,8 @@ export const FEATURE_NAMES: Record<Feature, string> = {
 	dpi: 'DPI',
 	poll_rate: 'Polling rate',
 	power: 'Battery and sleep',
-	scroll: 'Scroll wheel'
+	scroll: 'Scroll wheel',
+	macros: 'Macros'
 };
 
 export const STATE_NAMES: Record<CheckState, string> = {
@@ -49,6 +50,8 @@ export function checkReads(feature: Feature, kind: DeviceKind): string {
 			return 'the battery level and sleep settings';
 		case 'scroll':
 			return 'the scroll wheel settings';
+		case 'macros':
+			return 'how much macro memory it has and which macros are in it';
 		case 'dial':
 			return 'the dial mode';
 		case 'oled':

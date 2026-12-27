@@ -4,6 +4,7 @@
 //   effect.ts    every effect kind and a studio composition, sampled on the desk at several times (±1 step)
 //   effects.ts   the catalogue lists every effect kind, each with the engine's fields
 //   keys.ts      every key name the picker offers is one the engine knows
+//   macros.ts    so is every key name a recording can hold
 //   mock config  the browser mock's config.json is Config::default()
 //   mock programs  the programs the mock offers are owners.toml's
 // Plain Node (it strips the TypeScript types itself), no dependencies. Run by `bun run check`.
@@ -13,6 +14,7 @@ const fx = JSON.parse(readFileSync(new URL('../src/lib/mock/fixtures.json', impo
 const { frameWith } = await import('../src/lib/effect.ts');
 const { EFFECTS } = await import('../src/lib/effects.ts');
 const { KEY_GROUPS } = await import('../src/lib/keys.ts');
+const { RECORDABLE } = await import('../src/lib/macros.ts');
 const { defaultConfig } = await import('../src/lib/mock/config.ts');
 const { PROGRAMS } = await import('../src/lib/mock/programs.ts');
 
@@ -47,6 +49,7 @@ for (const e of EFFECTS) if (!(e.kind in fx.effect_defaults)) problems.push(`eff
 // keys.ts: every key the picker offers parses in the engine
 const known = new Set(fx.usage_names);
 for (const g of KEY_GROUPS) for (const k of g.keys) if (!known.has(k)) problems.push(`keys.ts: ${g.label} offers ${k}, which the engine does not know`);
+for (const k of RECORDABLE) if (!known.has(k) && !/^[LR](CTRL|SHIFT|ALT|WIN)$/.test(k)) problems.push(`macros.ts: records ${k}, which the engine does not know`);
 
 // mock config: Config::default(), numbers compared as the engine's f32
 const same = (a, b) =>

@@ -433,6 +433,6 @@ ignores. The app's **Tray & notifications** page edits it:
 | `%APPDATA%\uncoil\devices\*.toml` | you | Extra or overriding [device definitions](/docs/devices/#adding-a-device), read at start. Experimental unless the file sets `support`; files over 1 MB are skipped. |
 | `%LOCALAPPDATA%\uncoil\status.json` | uncoild, every 2 s | Running devices, fps, retries, errors, and the daemon's own memory, CPU and size. |
 | `%LOCALAPPDATA%\uncoil\uncoild.log` | uncoild | Device opens and losses, display changes, reloads, writes to device memory. Trimmed past 256 KB. |
-| `%LOCALAPPDATA%\uncoil\onboard-writes.jsonl` | uncoild | One line per write to a device's own memory. `keymap reset` uses it to restore a key's value from before uncoil first wrote it. |
+| `%LOCALAPPDATA%\uncoil\onboard-writes.jsonl` | uncoild | One line per write to a device's own memory. `keymap reset` uses it to restore a key's value from before uncoil first wrote it. It also holds the steps of macros you save, change or delete, so treat it like the macros themselves. |
 | `%ProgramFiles%\uncoil\uncoild.exe` | install script | The installed daemon (`install.log` next to it says what the last install did). |
 | `%ProgramData%\uncoil\openrgb` | OpenRGB, the uncoil-openrgb task | OpenRGB's settings for the hand-off or the live server; administrators only. In live mode the task writes `OpenRGB.json` there (Razer detectors off, server on `127.0.0.1`). Created by `-OpenRgb` or `-Elevated` installs. |
