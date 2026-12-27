@@ -5,11 +5,11 @@
 //! and by `uncoild --fake` (cargo feature `fake`), which serves the control pipe without touching any
 //! hardware.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use uncoil_core::device::{DeviceDef, UsbEndpoint};
 use uncoil_core::features::keymap::{Function, KeymapDef};
 use uncoil_core::features::performance::{Dpi, DpiStages, PollKind};
-use uncoil_core::features::Feature;
+use uncoil_core::features::{macros, Feature};
 use uncoil_core::proto::{Reply, Report, Status, Transport, MAX_ARGS};
 
 /// The experimental mouse `uncoild --fake` adds. Used only when `devices/experimental/` has no file for it;
@@ -110,6 +110,95 @@ struct Perf {
     low_battery_raw: u8,
 }
 
+/// Macro memory: what the two projects that worked out the format describe, blank writes included.
+pub struct FakeMacros {
+    pub max_id: u16,
+    pub total: u32,
+    pub free: u32,
+    pub recyclable: u32,
+    /// id -> (header, steps)
+    pub stored: BTreeMap<u16, (Vec<u8>, Vec<u8>)>,
+    /// Header and step writes still to acknowledge without storing anything.
+    pub blank_writes: usize,
+}
+
+impl FakeMacros {
+    fn new() -> FakeMacros {
+        let steps = macros::parse_steps("tap LCTRL+C").expect("fake macro parses");
+        let one = (macros::header([1; 16], "Copy", steps.len()), macros::encode(&steps));
+        let used = macros::footprint(one.1.len());
+        let total = 360 * 256;
+        let stored = BTreeMap::from([(1, one)]);
+        FakeMacros { max_id: 100, total, free: total - used, recyclable: 0, stored, blank_writes: 0 }
+    }
+
+    fn answer(&mut self, r: &Report) -> (Status, Vec<u8>) {
+        let a = |i: usize| r.args.get(i).copied().unwrap_or(0);
+        let be = |i: usize| u16::from_be_bytes([a(i), a(i + 1)]);
+        let (id, fail) = (be(0), (Status::Fail, vec![]));
+        match r.id {
+            macros::GET_STORAGE => {
+                let mut v = self.max_id.to_be_bytes().to_vec();
+                for n in [self.total, self.free, self.recyclable] {
+                    v.extend(n.to_be_bytes());
+                }
+                (Status::Ok, v)
+            }
+            macros::GET_COUNT => (Status::Ok, (self.stored.len() as u16).to_be_bytes().to_vec()),
+            macros::GET_IDS => {
+                let mut v = r.args[..2].to_vec();
+                v.extend((self.stored.len() as u16).to_be_bytes());
+                for i in self.stored.keys().skip(id as usize).take(macros::IDS_PER_READ) {
+                    v.extend(i.to_be_bytes());
+                }
+                (Status::Ok, v)
+            }
+            macros::CREATE => {
+                let size = u32::from_be_bytes([a(2), a(3), a(4), a(5)]) as usize;
+                let need = macros::footprint(size);
+                if id == 0 || id > self.max_id || self.stored.contains_key(&id) || need > self.free {
+                    return fail;
+                }
+                self.free -= need;
+                self.stored.insert(id, (vec![0xFF; macros::HEADER_LEN], vec![0xFF; size]));
+                (Status::Ok, r.args.clone())
+            }
+            macros::DELETE => match self.stored.remove(&id) {
+                Some((_, d)) => {
+                    self.recyclable += macros::footprint(d.len());
+                    (Status::Ok, r.args.clone())
+                }
+                None => fail,
+            },
+            macros::GET_SIZE | macros::GET_DATA | macros::SET_DATA | macros::GET_HEADER | macros::SET_HEADER => {
+                let Some((header, data)) = self.stored.get_mut(&id) else { return fail };
+                if r.id == macros::GET_SIZE {
+                    let mut v = r.args.clone();
+                    v.extend((data.len() as u32).to_be_bytes());
+                    return (Status::Ok, v);
+                }
+                let steps = matches!(r.id, macros::GET_DATA | macros::SET_DATA);
+                let (memory, at, first) = if steps { (data, be(4), 7) } else { (header, be(2), 6) };
+                let (at, len) = (at as usize, r.size as usize - first);
+                let Some(part) = memory.get_mut(at..at + len) else { return fail };
+                if r.is_read_only() {
+                    let mut v = r.args.clone();
+                    v.resize(first, 0);
+                    v.extend_from_slice(part);
+                    return (Status::Ok, v);
+                }
+                if self.blank_writes > 0 {
+                    self.blank_writes -= 1;
+                } else {
+                    part.copy_from_slice(&r.args[first..]);
+                }
+                (Status::Ok, r.args.clone())
+            }
+            _ => (Status::Unsupported, vec![]),
+        }
+    }
+}
+
 pub struct FakeDevice {
     keymap: Option<KeymapDef>,
     /// (profile, key, layer) -> (function id, data)
@@ -129,6 +218,7 @@ pub struct FakeDevice {
     firmware: [u8; 2],
     /// Keyboards: `00/86` layout code and variant.
     keyboard_info: Option<[u8; 2]>,
+    macros: Option<FakeMacros>,
     endpoint: UsbEndpoint,
     /// (class, id, args, transaction id as the real transport would send it)
     sent: Vec<(u8, u8, Vec<u8>, u8)>,
@@ -218,6 +308,7 @@ impl FakeDevice {
             },
             // US layout, black
             keyboard_info: keyboard.then_some([1, 0x00]),
+            macros: def.has(Feature::Macros).then(FakeMacros::new),
             endpoint: def.usb[0].clone(),
             sent: vec![],
             fail: None,
@@ -255,6 +346,11 @@ impl FakeDevice {
     /// Make the DPI reply read `x`×`y` (e.g. 0×0 to fail the DPI check).
     pub fn set_dpi(&mut self, x: u16, y: u16) {
         self.perf.dpi = Dpi { x, y };
+    }
+
+    #[cfg(test)]
+    pub fn macros(&mut self) -> &mut FakeMacros {
+        self.macros.as_mut().expect("a device with macro memory")
     }
 
     #[cfg(test)]
@@ -382,6 +478,9 @@ impl FakeDevice {
         }
         if let Some(ans) = self.scroll_answer(r) {
             return ans;
+        }
+        if let (macros::CLASS, Some(m)) = (r.class, self.macros.as_mut()) {
+            return m.answer(r);
         }
         let a = |i: usize| r.args.get(i).copied().unwrap_or(0);
         let km = self.keymap.as_ref();

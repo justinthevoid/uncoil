@@ -11,6 +11,7 @@ use uncoil_core::features::dial::{DialMode, DialState};
 use uncoil_core::features::hw_effect::{parse_color, Direction, HwEffect, Storage, DEFAULT_WAVE_SPEED};
 use uncoil_core::features::info::DeviceDetails;
 use uncoil_core::features::keymap::{Function, KeymapFile, Layer};
+use uncoil_core::features::macros::parse_steps;
 use uncoil_core::features::oled::OledState;
 use uncoil_core::features::parse_u8;
 use uncoil_core::features::performance::{Dpi, DpiStages, PerformanceState};
@@ -42,6 +43,15 @@ usage: uncoil [--json] [--pipe NAME] <command>
   keymap export DEVICE FILE [--layer L|both]
                                        back up a layer (default: both) to a TOML file
   keymap import DEVICE FILE [--write]  show what differs from FILE; with --write, apply it
+
+  macro list DEVICE                    macros stored in the device and the room left
+  macro show DEVICE ID                 one macro's steps
+  macro create DEVICE NAME STEPS --write
+                                       store a new macro, e.g.
+                                         uncoil macro create mouse Copy \"tap LCTRL+C\" --write
+  macro replace DEVICE ID STEPS [--name NAME] --write
+                                       change a macro; keys that play it keep working
+  macro delete DEVICE ID --write       delete a macro no key plays
 
   profile list DEVICE                  onboard profiles (also: profiles DEVICE)
   dial get DEVICE                      active command-dial mode
@@ -77,7 +87,10 @@ usage: uncoil [--json] [--pipe NAME] <command>
 DEVICE: an id, a kind (keyboard, mouse, mat) or part of the name (basilisk).
 KEY: a key name (P, F9, PAGE_UP, \"Page Up\") or #id.
 MAPPING: off | key NAME [+lctrl +lshift …] | button N | razer N | power 0x82 | media B B | profile N
+         | play-macro ID [TIMES] | hold-macro ID | toggle-macro ID | step-macro ID
          | dpi B… | turbo-button BUTTON MS | raw FN B…
+STEPS: separated by commas: tap KEY[+KEY…] | down KEY | up KEY | click BUTTON | press BUTTON
+       | release BUTTON | wheel up|down | wait MS   (BUTTON: left right middle back forward)
 Every command that changes the device's onboard memory needs --write and prints before/after.
 On experimental devices those writes also wait for the matching read-only check (`uncoil check`).
 ";
@@ -103,6 +116,7 @@ struct Opts {
     low_battery: Option<u8>,
     acceleration: Option<bool>,
     smart_reel: Option<bool>,
+    name: Option<String>,
 }
 
 #[derive(Debug, PartialEq)]
@@ -153,6 +167,7 @@ fn parse(argv: &[String]) -> Result<(Opts, Action)> {
             "--idle" => o.idle = Some(number(&val(a)?)?),
             "--low-battery" => o.low_battery = Some(byte(val(a)?.trim_end_matches('%'))?),
             "--acceleration" => o.acceleration = Some(on_off(a, &val(a)?)?),
+            "--name" => o.name = Some(val(a)?),
             "--smart-reel" => o.smart_reel = Some(on_off(a, &val(a)?)?),
             "-h" | "--help" | "help" => return Ok((o, Action::Help)),
             s if s.starts_with("--") => bail!("unknown option {s}"),
@@ -271,6 +286,23 @@ fn parse(argv: &[String]) -> Result<(Opts, Action)> {
                 call(d.to_string(), Command::ScrollSet(ScrollSetArgs { mode, acceleration, smart_reel, write }))
             }
         }
+        ["macro" | "macros", "list", ..] => call(dev(2)?, Command::MacroList),
+        ["macro", "show" | "get", d, id] => call(d.to_string(), Command::MacroGet(MacroArgs { id: number(id)? })),
+        ["macro", "create", d, name, steps @ ..] if !steps.is_empty() => {
+            let steps = steps.join(" ");
+            parse_steps(&steps)?;
+            call(d.to_string(), Command::MacroCreate(MacroCreateArgs { name: name.to_string(), steps, write: o.write }))
+        }
+        ["macro", "replace", d, id, steps @ ..] if !steps.is_empty() => {
+            let steps = steps.join(" ");
+            parse_steps(&steps)?;
+            let a = MacroReplaceArgs { id: number(id)?, name: o.name.clone(), steps, write: o.write };
+            call(d.to_string(), Command::MacroReplace(a))
+        }
+        ["macro", "delete", d, id] => {
+            call(d.to_string(), Command::MacroDelete(MacroDeleteArgs { id: number(id)?, write: o.write }))
+        }
+        ["macro", ..] => bail!("usage: uncoil macro list|show|create|replace|delete DEVICE … (see `uncoil help`)"),
         ["info", d, ..] => call(d.to_string(), Command::InfoGet),
         other => bail!("unknown command `{}` (see `uncoil help`)", other.join(" ")),
     };
@@ -357,6 +389,11 @@ fn print_scroll(s: &ScrollState) {
     if *s == ScrollState::default() {
         println!("no answer from the scroll wheel settings");
     }
+}
+
+fn print_macro(m: &MacroEntry) {
+    println!("macro {} \"{}\" ({} bytes)", m.id, m.name, m.size);
+    println!("  {}", m.steps.as_deref().unwrap_or("(holds steps uncoil can't show)"));
 }
 
 fn print_verified<T>(r: &WriteResult<T>) {
@@ -819,6 +856,28 @@ fn show(cmd: &Command, v: Value) -> Result<()> {
             print_scroll(&r.after);
             print_verified(&r);
         }
+        Command::MacroList => {
+            let l: MacroList = serde_json::from_value(v)?;
+            for m in &l.macros {
+                println!("{:>5}  {:<32} {} bytes", m.id, m.name, m.size);
+            }
+            let s = l.storage;
+            println!("{} of up to {} macros", l.macros.len(), s.max_macros);
+            println!("{} of {} bytes free, {} left by deleted macros", s.free_bytes, s.total_bytes, s.recyclable_bytes);
+        }
+        Command::MacroGet(_) => print_macro(&serde_json::from_value(v)?),
+        Command::MacroCreate(_) | Command::MacroReplace(_) | Command::MacroDelete(_) => {
+            let r: WriteResult<Option<MacroEntry>> = serde_json::from_value(v)?;
+            if let Some(m) = r.before.as_ref().filter(|_| !r.unchanged) {
+                println!("before:");
+                print_macro(m);
+            }
+            match &r.after {
+                Some(m) => print_macro(m),
+                None => println!("deleted"),
+            }
+            print_verified(&r);
+        }
         Command::InfoGet => {
             let d: DeviceDetails = serde_json::from_value(v)?;
             println!("firmware   {}", d.firmware.as_deref().unwrap_or("? (no answer)"));
@@ -953,6 +1012,36 @@ mod tests {
             )
         ));
         assert!(matches!(p("check deathadder").unwrap().1, Action::Call(Some(_), Command::CheckRun)));
+    }
+
+    #[test]
+    fn macros() {
+        assert!(matches!(p("macro list mouse").unwrap().1, Action::Call(Some(_), Command::MacroList)));
+        assert!(matches!(p("macro show mouse 3").unwrap().1, Action::Call(_, Command::MacroGet(MacroArgs { id: 3 }))));
+        assert_eq!(
+            p("macro create mouse Copy tap LCTRL+C, wait 50 --write").unwrap().1,
+            Action::Call(
+                Some("mouse".into()),
+                Command::MacroCreate(MacroCreateArgs {
+                    name: "Copy".into(),
+                    steps: "tap LCTRL+C, wait 50".into(),
+                    write: true
+                })
+            )
+        );
+        match p("macro replace mouse 3 tap A --name Other").unwrap().1 {
+            Action::Call(_, Command::MacroReplace(a)) => {
+                assert_eq!((a.id, a.name.as_deref(), a.write), (3, Some("Other"), false));
+            }
+            other => panic!("{other:?}"),
+        }
+        assert!(matches!(
+            p("macro delete mouse 3 --write").unwrap().1,
+            Action::Call(_, Command::MacroDelete(MacroDeleteArgs { id: 3, write: true }))
+        ));
+        assert!(p("macro create mouse Copy down A").is_err(), "leaves A held");
+        assert!(p("macro create mouse Copy").is_err());
+        assert!(p("macro delete mouse").is_err());
     }
 
     #[test]

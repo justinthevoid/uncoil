@@ -72,7 +72,8 @@ pub enum Function {
     /// 2 — a keyboard key: HID usage (page 7) plus modifier bits (1 LCtrl, 2 LShift, 4 LAlt, 8 LWin,
     /// 16 RCtrl, 32 RShift, 64 RAlt, 128 RWin). Modifier keys themselves are usage 0 + their bit.
     Key { modifiers: u8, usage: u8 },
-    /// 3, 4, 5, 15 — macro types I–IV (data layout not mapped; data is the macro reference).
+    /// Plays a macro stored in the device ([`super::macros`]): 3 `[id_hi, id_lo, times]` so many times,
+    /// 4 `[id]` while held, 5 `[id]` until pressed again, 15 `[id]` one key of it per press.
     Macro { function: u8, data: Vec<u8> },
     /// 6 — DPI: `[1]`/`[2]` stage up/down (inferred), `[6]` cycle up, `[7]` cycle down (inferred),
     /// `[5, x_hi, x_lo, y_hi, y_lo]` clutch.
@@ -192,6 +193,24 @@ impl Function {
                 }
                 _ => bail!("`macro <3|4|5|15> <data…>`"),
             },
+            "play-macro" | "hold-macro" | "toggle-macro" | "step-macro" => {
+                let id: u16 = rest
+                    .first()
+                    .and_then(|s| s.parse().ok())
+                    .ok_or_else(|| anyhow!("`{head} <macro id>` (`uncoil macro list` shows the ids)"))?;
+                let mut data = id.to_be_bytes().to_vec();
+                let function = match (head.to_ascii_lowercase().as_str(), &rest[1..]) {
+                    ("play-macro", times) => {
+                        data.push(if times.is_empty() { 1 } else { byte(times)?.max(1) });
+                        3
+                    }
+                    ("hold-macro", []) => 4,
+                    ("toggle-macro", []) => 5,
+                    ("step-macro", []) => 15,
+                    _ => bail!("`{head}` takes only a macro id"),
+                };
+                Function::Macro { function, data }
+            }
             "dpi" => Function::Dpi { data: bytes(rest)? },
             "profile" => Function::Profile { action: byte(rest)? },
             "lighting" => Function::Lighting { data: bytes(rest)? },
@@ -225,6 +244,14 @@ impl Function {
         Ok(f)
     }
 
+    /// The macro this mapping plays, if it plays one.
+    pub fn macro_id(&self) -> Option<u16> {
+        match self {
+            Function::Macro { data, .. } => Some(u16::from_be_bytes([*data.first()?, *data.get(1)?])),
+            _ => None,
+        }
+    }
+
     /// A human description, e.g. "Print Screen" or "Razer key 4 (macro record)".
     pub fn describe(&self) -> String {
         match self {
@@ -251,6 +278,16 @@ impl Function {
             Function::PowerKey { code: 0x82 } => "system sleep".into(),
             Function::Profile { action: 4 } => "next profile".into(),
             Function::MouseButton { button } => format!("mouse button {button}"),
+            Function::Macro { function, data } => match (self.macro_id(), function) {
+                (Some(id), 3) => match data.get(2) {
+                    None | Some(0 | 1) => format!("plays macro {id}"),
+                    Some(n) => format!("plays macro {id}, {n} times"),
+                },
+                (Some(id), 4) => format!("plays macro {id} while held"),
+                (Some(id), 5) => format!("plays macro {id} until pressed again"),
+                (Some(id), 15) => format!("plays macro {id}, one key per press"),
+                _ => self.to_string(),
+            },
             other => other.to_string(),
         }
     }
@@ -343,7 +380,7 @@ pub fn razer_key_name(code: u8) -> Option<&'static str> {
     })
 }
 
-const MODIFIERS: [(u8, &str); 8] = [
+pub(crate) const MODIFIERS: [(u8, &str); 8] = [
     (0x01, "lctrl"),
     (0x02, "lshift"),
     (0x04, "lalt"),
@@ -649,6 +686,21 @@ mod tests {
                 KeyDef { id: 2, name: "1".into(), led: Some("1".into()), default: None },
             ],
         }
+    }
+
+    #[test]
+    fn macro_mappings() {
+        let f = |s: &str| Function::parse_spec(s).unwrap();
+        // the assignment Synapse logged: MacroTypeII [0, 250]
+        assert_eq!(f("hold-macro 250").encode(), (4, vec![0, 250]));
+        assert_eq!(f("hold-macro 250").to_string(), "macro 4 0 250", "backups keep the stored form");
+        assert_eq!(f("play-macro 300").encode(), (3, vec![1, 44, 1]));
+        assert_eq!(f("play-macro 3 5").describe(), "plays macro 3, 5 times");
+        assert_eq!(f("toggle-macro 3").describe(), "plays macro 3 until pressed again");
+        assert_eq!((f("step-macro 3").macro_id(), f("off").macro_id()), (Some(3), None));
+        assert!(Function::parse_spec("hold-macro").is_err());
+        assert!(Function::parse_spec("hold-macro 3 5").is_err());
+        assert!(Function::parse_spec("play-macro 70000").is_err());
     }
 
     fn reply(args: &[u8]) -> Reply {

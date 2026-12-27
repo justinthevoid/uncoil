@@ -13,6 +13,7 @@ pub mod dial;
 pub mod hw_effect;
 pub mod info;
 pub mod keymap;
+pub mod macros;
 pub mod oled;
 pub mod performance;
 pub mod power;
@@ -45,10 +46,12 @@ pub enum Feature {
     Power,
     /// Scroll wheel: tactile / free spin, acceleration, Smart Reel (`[scroll]`).
     Scroll,
+    /// Macros stored in the device.
+    Macros,
 }
 
 impl Feature {
-    pub const ALL: [Feature; 10] = [
+    pub const ALL: [Feature; 11] = [
         Feature::Lighting,
         Feature::HwEffects,
         Feature::Keymap,
@@ -59,6 +62,7 @@ impl Feature {
         Feature::PollRate,
         Feature::Power,
         Feature::Scroll,
+        Feature::Macros,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -73,6 +77,7 @@ impl Feature {
             Feature::PollRate => "poll_rate",
             Feature::Power => "power",
             Feature::Scroll => "scroll",
+            Feature::Macros => "macros",
         }
     }
 }

@@ -413,13 +413,13 @@ mod tests {
         assert!(caps.connected && caps.features.contains(&Feature::Dial));
         assert_eq!(caps.dial_modes.len(), 9);
         assert_eq!(caps.probed.unwrap().regions[0].cols, 18);
-        assert!(caps.checks.iter().all(|c| c.state == ipc::CheckState::NotNeeded));
+        assert_eq!(caps.unverified, vec![Feature::Macros]);
         let all: Vec<Capabilities> = c.handle(req("capabilities", None, Value::Null)).into_result().unwrap();
         assert_eq!(all.len(), c.defs.len());
         assert!(!all.iter().find(|c| c.id == "razer-goliathus-chroma-extended").unwrap().connected);
         // the Basilisk's unverified features and the experimental mouse start untested
         let b: Capabilities = c.handle(req("capabilities", Some("basilisk"), Value::Null)).into_result().unwrap();
-        assert_eq!(b.unverified, vec![Feature::Power, Feature::Scroll]);
+        assert_eq!(b.unverified, vec![Feature::Power, Feature::Scroll, Feature::Macros]);
         assert!(!b.scroll_v2_mode);
         let naga: Capabilities =
             c.handle(req("capabilities", Some("razer-naga-v3-pro"), Value::Null)).into_result().unwrap();
@@ -507,7 +507,7 @@ mod tests {
         let kb = "razer-blackwidow-v4-pro-75";
         let mouse = "razer-basilisk-v3-pro";
         let da = crate::fake::DEATHADDER_ID;
-        let files: [(&str, Option<&str>, &str, Value); 23] = [
+        let files: [(&str, Option<&str>, &str, Value); 25] = [
             ("devices", None, "devices", Value::Null),
             ("caps-keyboard", Some(kb), "capabilities", Value::Null),
             ("caps-mouse", Some(mouse), "capabilities", Value::Null),
@@ -528,6 +528,8 @@ mod tests {
             ("power-mouse", Some(mouse), "power.get", Value::Null),
             ("power-deathadder", Some(da), "power.get", Value::Null),
             ("scroll-mouse", Some(mouse), "scroll.get", Value::Null),
+            ("macros", Some(kb), "macro.list", Value::Null),
+            ("macro", Some(kb), "macro.get", json!({"id": 1})),
             ("info-keyboard", Some(kb), "info.get", Value::Null),
             ("info-mouse", Some(mouse), "info.get", Value::Null),
             ("info-deathadder", Some(da), "info.get", Value::Null),

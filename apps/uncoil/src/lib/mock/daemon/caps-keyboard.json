@@ -29,6 +29,11 @@
       "detail": null,
       "feature": "oled",
       "state": "not_needed"
+    },
+    {
+      "detail": null,
+      "feature": "macros",
+      "state": "untested"
     }
   ],
   "connected": true,
@@ -49,7 +54,8 @@
     "keymap",
     "profiles",
     "dial",
-    "oled"
+    "oled",
+    "macros"
   ],
   "hw_effects": [
     "off",
@@ -467,5 +473,7 @@
   "name": "Razer BlackWidow V4 Pro 75%",
   "probed": null,
   "support": "supported",
-  "unverified": []
+  "unverified": [
+    "macros"
+  ]
 }

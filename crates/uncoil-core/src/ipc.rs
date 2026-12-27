@@ -19,6 +19,7 @@ use crate::device::{DeviceDef, Kind, Support};
 use crate::features::dial::DialMode;
 use crate::features::hw_effect::{HwEffect, Region, Storage};
 use crate::features::keymap::{Function, Layer};
+use crate::features::macros::MacroStorage;
 use crate::features::performance::{Dpi, DpiStages, DpiStorage};
 use crate::features::scroll::ScrollMode;
 use crate::features::Feature;
@@ -318,6 +319,40 @@ pub struct ScrollSetArgs {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct MacroArgs {
+    pub id: u16,
+}
+
+/// `macro.create`: stored in the device, so it needs `write: true`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct MacroCreateArgs {
+    pub name: String,
+    /// Steps as text, e.g. `"tap LCTRL+C, wait 50, click left"` (`features::macros::parse_steps`).
+    pub steps: String,
+    #[serde(default)]
+    pub write: bool,
+}
+
+/// `macro.replace`: new steps (and name) under the same id, so keys that play it keep working.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct MacroReplaceArgs {
+    pub id: u16,
+    /// The name stays as it is when left out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    pub steps: String,
+    #[serde(default)]
+    pub write: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct MacroDeleteArgs {
+    pub id: u16,
+    #[serde(default)]
+    pub write: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct EffectHwArgs {
     /// Spec string, e.g. `"wave left"`, `"static #ff0000"`.
     pub effect: HwEffect,
@@ -403,6 +438,15 @@ commands! {
     InfoGet = "info.get",
     /// Programs with a window open now (`Vec<Program>`), to choose one for a look.
     Programs = "programs",
+    /// Macro memory and every stored macro's name and size (`MacroList`).
+    MacroList = "macro.list",
+    /// One macro with its steps (`MacroEntry`).
+    MacroGet(MacroArgs) = "macro.get",
+    /// The macro commands that write answer `WriteResult<Option<MacroEntry>>`.
+    MacroCreate(MacroCreateArgs) = "macro.create",
+    MacroReplace(MacroReplaceArgs) = "macro.replace",
+    /// Refused while a key still plays the macro.
+    MacroDelete(MacroDeleteArgs) = "macro.delete",
 }
 
 fn args<T: DeserializeOwned>(cmd: &str, a: Option<&str>) -> Result<T> {
@@ -489,6 +533,10 @@ impl Command {
             Command::PowerSet(_) => p(&[Power], true, &[Power]),
             Command::ScrollGet => p(&[Scroll], false, &[]),
             Command::ScrollSet(_) => p(&[Scroll], true, &[Scroll]),
+            Command::MacroList | Command::MacroGet(_) => p(&[Macros], false, &[]),
+            Command::MacroCreate(_) | Command::MacroReplace(_) | Command::MacroDelete(_) => {
+                p(&[Macros], true, &[Macros])
+            }
         }
     }
 
@@ -503,6 +551,9 @@ impl Command {
             Command::PerformanceSet(a) => a.write,
             Command::PowerSet(a) => a.write,
             Command::ScrollSet(a) => a.write,
+            Command::MacroCreate(a) => a.write,
+            Command::MacroReplace(a) => a.write,
+            Command::MacroDelete(a) => a.write,
             _ => false,
         }
     }
@@ -611,6 +662,33 @@ impl KeyMapping {
     pub fn new(profile: u8, key: u8, name: String, layer: Layer, function: Function) -> KeyMapping {
         KeyMapping { profile, key, name, layer, description: function.describe(), function }
     }
+}
+
+/// `macro.list`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MacroList {
+    pub storage: MacroStorage,
+    /// Without their steps (`macro.get` reads those).
+    pub macros: Vec<MacroInfo>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MacroInfo {
+    pub id: u16,
+    /// Empty when the device stores none.
+    pub name: String,
+    /// Bytes of steps.
+    pub size: u32,
+}
+
+/// One macro (`macro.get`, and before/after in macro writes).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MacroEntry {
+    pub id: u16,
+    pub name: String,
+    pub size: u32,
+    /// Steps as text; `None` when it holds something uncoil can't show (or is longer than uncoil reads).
+    pub steps: Option<String>,
 }
 
 /// `effect.hw` / `effect.software` result: the firmware effect now showing (None = software effect).
@@ -1056,6 +1134,11 @@ mod tests {
             }),
             Command::InfoGet,
             Command::Programs,
+            Command::MacroList,
+            Command::MacroGet(MacroArgs { id: 3 }),
+            Command::MacroCreate(MacroCreateArgs { name: "Copy".into(), steps: "tap LCTRL+C".into(), write: true }),
+            Command::MacroReplace(MacroReplaceArgs { id: 3, name: None, steps: "tap A".into(), write: true }),
+            Command::MacroDelete(MacroDeleteArgs { id: 3, write: true }),
         ];
         let mut names = std::collections::HashSet::new();
         for c in cmds {
@@ -1144,7 +1227,7 @@ mod tests {
         let all = r##"{"key": "#1", "function": "button 1", "mode": "ZOOM", "brightness": 50,
             "effect": "spectrum", "storage": "onboard", "dpi": {"x": 800, "y": 800},
             "stages": {"active": 1, "list": [{"x": 800, "y": 800}]}, "poll_hz": 1000, "idle_s": 300,
-            "low_battery_pct": 15, "write": true}"##;
+            "low_battery_pct": 15, "id": 1, "name": "Copy", "steps": "tap A", "write": true}"##;
         // `mode` above is a dial mode; the scroll wheel's comes separately
         let mut v: Vec<Command> = Command::NAMES
             .iter()

@@ -9,7 +9,8 @@
       "dpi",
       "poll_rate",
       "power",
-      "scroll"
+      "scroll",
+      "macros"
     ],
     "hw_effect": null,
     "id": "razer-basilisk-v3-pro",
@@ -26,7 +27,8 @@
       "keymap",
       "profiles",
       "dial",
-      "oled"
+      "oled",
+      "macros"
     ],
     "hw_effect": null,
     "id": "razer-blackwidow-v4-pro-75",

@@ -132,6 +132,7 @@ fn what(f: Feature) -> &'static str {
         Feature::Lighting => "lighting",
         Feature::HwEffects => "saved lighting effects",
         Feature::Scroll => "scroll wheel settings",
+        Feature::Macros => "macros",
     }
 }
 
@@ -260,6 +261,7 @@ fn check(t: &mut dyn Transport, def: &DeviceDef, tid: u8, f: Feature) -> Result<
             }
             Ok(read.join(", "))
         }
+        Feature::Macros => crate::macros::check(t, tid).map_err(e),
         Feature::Oled => {
             let b = query_ok(t, &oled::get(tid, oled::BRIGHTNESS)).map_err(e)?.raw[0];
             if b > 100 {
@@ -294,7 +296,7 @@ mod tests {
     fn supported_devices_need_no_checks_except_unverified_features() {
         let defs = builtin();
         let kb = defs.iter().find(|d| d.id == "razer-blackwidow-v4-pro-75").unwrap();
-        assert!(initial(kb).iter().all(|c| c.state == CheckState::NotNeeded));
+        assert!(initial(kb).iter().all(|c| (c.state == CheckState::NotNeeded) != (c.feature == Feature::Macros)));
         let mouse = defs.iter().find(|d| d.id == "razer-basilisk-v3-pro").unwrap();
         let states: BTreeMap<Feature, CheckState> = initial(mouse).into_iter().map(|c| (c.feature, c.state)).collect();
         assert_eq!(states[&Feature::Keymap], CheckState::NotNeeded);

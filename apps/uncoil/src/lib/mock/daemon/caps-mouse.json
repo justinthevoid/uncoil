@@ -39,6 +39,11 @@
       "detail": null,
       "feature": "scroll",
       "state": "untested"
+    },
+    {
+      "detail": null,
+      "feature": "macros",
+      "state": "untested"
     }
   ],
   "connected": true,
@@ -51,7 +56,8 @@
     "dpi",
     "poll_rate",
     "power",
-    "scroll"
+    "scroll",
+    "macros"
   ],
   "hw_effects": [
     "off",
@@ -139,6 +145,7 @@
   "support": "supported",
   "unverified": [
     "power",
-    "scroll"
+    "scroll",
+    "macros"
   ]
 }

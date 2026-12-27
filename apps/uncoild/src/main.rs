@@ -19,6 +19,7 @@ mod fake;
 mod front;
 mod inputs;
 mod log;
+mod macros;
 mod openrgb;
 mod openrgb_live;
 mod pace;

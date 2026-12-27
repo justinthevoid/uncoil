@@ -1,0 +1,15 @@
+{
+  "macros": [
+    {
+      "id": 1,
+      "name": "Copy",
+      "size": 10
+    }
+  ],
+  "storage": {
+    "free_bytes": 91648,
+    "max_macros": 100,
+    "recyclable_bytes": 0,
+    "total_bytes": 92160
+  }
+}
