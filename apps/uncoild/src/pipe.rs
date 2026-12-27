@@ -283,16 +283,18 @@ mod imp {
                     let _ = f.write_all(Response::err(None, busy).to_line().as_bytes());
                     continue;
                 }
-                let (handler, clients, watch) = (handler.clone(), clients.clone(), watch.clone());
+                let (handler, count, watch) = (handler.clone(), clients.clone(), watch.clone());
                 let spawned = std::thread::Builder::new().name("pipe-client".into()).spawn(move || {
                     let watched = watch.enter();
                     serve_client(file, &handler, watched.as_ref().map(|(_, last)| (&*watch, &**last)));
                     if let Some((id, _)) = watched {
                         watch.leave(id);
                     }
-                    clients.fetch_sub(1, Ordering::SeqCst);
+                    count.fetch_sub(1, Ordering::SeqCst);
                 });
                 if spawned.is_err() {
+                    // no thread to give the slot back
+                    clients.fetch_sub(1, Ordering::SeqCst);
                     crate::log::line("control pipe: cannot spawn client thread");
                 }
             }

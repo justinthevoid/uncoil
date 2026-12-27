@@ -70,10 +70,12 @@ pub fn line(msg: &str) {
 /// Keep the last 400 lines, rewriting the file through the same checked open.
 fn trim(p: &std::path::Path) {
     let Ok(mut f) = crate::winsec::open_user_file(p, false) else { return };
-    let mut s = String::new();
-    if f.read_to_string(&mut s).is_err() {
+    let mut bytes = Vec::new();
+    if f.read_to_end(&mut bytes).is_err() {
         return;
     }
+    // lossy: a damaged byte (a power cut mid-write) must not stop the log from ever being trimmed again
+    let s = String::from_utf8_lossy(&bytes);
     let keep: Vec<&str> = s.lines().rev().take(400).collect();
     let text = keep.into_iter().rev().collect::<Vec<_>>().join("\n") + "\n";
     if f.set_len(0).is_ok() && f.rewind().is_ok() {
@@ -81,9 +83,29 @@ fn trim(p: &std::path::Path) {
     }
 }
 
+/// Log a panic before it ends the process. The daemon has no console, so without this it would just vanish.
+pub fn panics() {
+    std::panic::set_hook(Box::new(|p| line(&format!("uncoild stopped by a bug, please report it: {p}"))));
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn trimming_keeps_the_newest_lines_even_after_a_damaged_byte() {
+        let p = std::env::temp_dir().join(format!("uncoild-trim-{}.log", std::process::id()));
+        let mut text = b"1  damaged \xff line\n".to_vec();
+        for i in 0..500 {
+            text.extend(format!("{i}  line\n").bytes());
+        }
+        std::fs::write(&p, &text).unwrap();
+        trim(&p);
+        let kept = std::fs::read_to_string(&p).unwrap();
+        let _ = std::fs::remove_file(&p);
+        assert_eq!(kept.lines().count(), 400);
+        assert!(kept.starts_with("100  line\n") && kept.ends_with("499  line\n"));
+    }
 
     #[test]
     fn file_data_cannot_forge_log_lines() {
