@@ -156,6 +156,5 @@ drives (`{id, name, leds, zones}`), and `ours` says whether the running OpenRGB 
   rate, scroll mode and Smart Reel are confirmed (2026-10-07).
 - What each command-dial mode does, and OLED images for the BlackWidow, which need more capture first. See
   [Protocol](/docs/protocol/#still-to-map).
-- An installer for the daemon.
 
 None of these are released; this page will say when they are.
