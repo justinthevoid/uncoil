@@ -14,7 +14,7 @@
 	import OptionList from '#lib/components/OptionList.svelte';
 	import type { Config, OpenRgbLive } from '#lib/types.ts';
 
-	let { config }: { config: Config } = $props();
+	let { config, onsettings }: { config: Config; onsettings: () => void } = $props();
 	const preview = createPreview(() => config);
 	onMount(() => preview.start());
 
@@ -100,7 +100,12 @@
 	{:else}
 		<div class="empty">
 			<h2 class="section-title">No PC lighting yet</h2>
-			<p>uncoil lights your motherboard, memory, graphics card and fans through OpenRGB. Turn on live OpenRGB in Display &amp; RGB, and the parts OpenRGB finds show up here, in place, lit with the desk's effect.</p>
+			{#if config.openrgb?.mode === 'live'}
+				<p>Live OpenRGB is on, but it hasn't reported any parts to light. Display &amp; RGB shows whether it's connected.</p>
+			{:else}
+				<p>uncoil lights your motherboard, memory, graphics card and fans through OpenRGB. Turn on live OpenRGB in Display &amp; RGB, and the parts OpenRGB finds show up here, in place, lit with the desk's effect.</p>
+			{/if}
+			<div><button type="button" class="btn-quiet" onclick={onsettings}>Open Display &amp; RGB</button></div>
 		</div>
 	{/if}
 

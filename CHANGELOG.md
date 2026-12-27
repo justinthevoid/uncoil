@@ -102,6 +102,10 @@ may change config and device-file formats; such changes are called out under **C
 
 ### Changed
 
+- **A tidier app.** Device names in the top bar are no longer cut short with four devices connected: on
+  windows under 1400 px wide the engine's memory and CPU move to a tooltip. The effect cards are smaller, so
+  every effect shows at the default window size, and the chosen effect's description is in the right-hand
+  panel. The empty PC page has a button to the setting it asks for.
 - **Device-scoped Studio bounds.** Layers masked to devices or keys use the bounds of the targeted devices.
   Previously saved masked Audio meter and Fire layers can look different. Fire uses these bounds to set
   the front edge and flame height.

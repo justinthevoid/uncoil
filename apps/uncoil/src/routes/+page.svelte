@@ -232,14 +232,14 @@
 			{#each tabs as d (d.id)}
 				{@const Icon = kindIcon[d.kind]}
 				{@const exp = d.info?.support === 'experimental'}
-				<button type="button" class="tab" aria-current={tab === d.id ? 'page' : undefined} title={exp ? `${EXPERIMENTAL}: ${EXPERIMENTAL_TEXT}` : undefined} onclick={() => openTab(d.id)}>
+				<button type="button" class="tab" aria-current={tab === d.id ? 'page' : undefined} title={exp ? `${d.name}. ${EXPERIMENTAL}: ${EXPERIMENTAL_TEXT}` : d.name} onclick={() => openTab(d.id)}>
 					<Icon size={16} strokeWidth={1.75} /><span class="tab-name">{shortName(d.name)}</span>
 					<span class="dot" class:on={live(d.id)} class:unknown={!app.status} aria-label={!app.status ? 'Engine not running' : live(d.id) ? 'Connected' : 'Not connected'}></span>
 				</button>
 			{/each}
 		</nav>
 		<div class="right">
-			<span class="engine" aria-live="polite"
+			<span class="engine" title={engine.text} aria-live="polite"
 				><span class="dot" class:on={engine.state === 'running'} class:warn={engine.state === 'stopped'}></span><span class="long">{engine.text}</span><span class="short"
 					>{engine.state === 'running' ? 'Running' : engine.state === 'stopped' ? 'Engine off' : '…'}</span
 				></span
@@ -294,7 +294,7 @@
 					{:else if feature === 'studio'}
 						<StudioView config={app.config} />
 					{:else if feature === 'pc'}
-						<PcView config={app.config} />
+						<PcView config={app.config} onsettings={() => { openTab('settings'); feature = 'settings'; }} />
 					{:else if feature === 'devices'}
 						<DevicesView config={app.config} onopen={openTab} />
 					{:else if feature === 'keys' && device}
@@ -557,12 +557,19 @@
 	.short {
 		display: none;
 	}
-	@media (max-width: 1180px) {
+	/* The device names come first: the engine's memory and CPU show beside them only on a wide window. */
+	@media (max-width: 1400px) {
 		.long {
 			display: none;
 		}
 		.short {
 			display: inline;
+		}
+	}
+	@media (max-width: 1180px) {
+		.tab {
+			gap: 6px;
+			padding: 0 8px;
 		}
 		.brand {
 			width: auto;
