@@ -1,10 +1,8 @@
 name: ci
 
-# Fleet (.fleet/pipeline.toml) has tested main and this repository's own branches since 2026-12-21, on
-# the maintainer's machines, so it never runs pull requests from forks. Those run here instead, on
-# GitHub's runners. Each job's `if` skips pull requests from this repository, which Fleet covers.
-# To move everything back to Actions, add `push: branches: [main]` and drop those `if` lines.
 on:
+  push:
+    branches: [main]
   pull_request:
   workflow_dispatch:
 
@@ -22,7 +20,6 @@ jobs:
   # Daemon and pure crates. uncoil-gui (apps/uncoil/src-tauri) is excluded here because it
   # needs the front end built first; the gui job covers it.
   rust:
-    if: github.event.pull_request.head.repo.full_name != github.repository
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -46,7 +43,6 @@ jobs:
 
   # Desktop app: SvelteKit front end, then the Tauri crate (package uncoil-gui) that embeds it.
   gui:
-    if: github.event.pull_request.head.repo.full_name != github.repository
     runs-on: windows-latest
     defaults:
       run:
@@ -75,7 +71,6 @@ jobs:
 
   # Marketing site and docs.
   site:
-    if: github.event.pull_request.head.repo.full_name != github.repository
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -98,7 +93,6 @@ jobs:
   # Device files: checks Rust's parser doesn't (matrix names vs layout names, key ids, unique product ids),
   # and that the experimental files are exactly what the generator produces.
   devices:
-    if: github.event.pull_request.head.repo.full_name != github.repository
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
