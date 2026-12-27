@@ -11,8 +11,8 @@ kind = "keyboard"
 vendor_id = 0x1532
 # lighting: per-LED frames streamed by uncoild; the rest are commands over the daemon's control pipe.
 features = ["lighting", "hw_effects", "keymap", "profiles", "dial", "oled", "macros"]
-# macros: the format was worked out on a Basilisk V3 (docs/PROTOCOL.md) and has not been tried on this
-# keyboard, so uncoil's read-only check runs before it writes one.
+# macros: this keyboard reports its macro memory (2026-12-27), but no macro has been written to it yet, so
+# uncoil's read-only check runs first (docs/PROTOCOL.md).
 unverified = ["macros"]
 
 [[usb]]
