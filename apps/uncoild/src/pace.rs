@@ -62,11 +62,28 @@ impl Rescan {
     }
 }
 
+/// How long a device thread waits between looks while its lighting is [settled](Shown::settled), and the main
+/// loop while the display fade is at rest. A config change shows, and a fade starts, at most this much later.
+pub const REST: Duration = Duration::from_millis(100);
+
+/// What the frame of an effect that does not move depends on.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Scene {
+    /// The config's generation.
+    pub config: u32,
+    /// The desk's generation.
+    pub desk: u32,
+    /// The display fade's brightness.
+    pub level: f32,
+}
+
 /// The last frame a device took in full.
 #[derive(Default)]
 pub struct Shown {
     colors: Vec<[u8; 3]>,
     at: Option<Instant>,
+    /// The scene it was drawn from; `None` when the effect moves.
+    scene: Option<Scene>,
 }
 
 impl Shown {
@@ -75,8 +92,16 @@ impl Shown {
         self.at.is_none_or(|t| now.saturating_duration_since(t) >= REFRESH) || self.colors != colors
     }
 
-    pub fn sent(&mut self, colors: Vec<[u8; 3]>, now: Instant) {
+    /// The next frame would be the one the device already shows, so there is no need to work it out: the
+    /// effect does not move, nothing it depends on changed, and it is not time to repeat the frame.
+    pub fn settled(&self, scene: Option<Scene>, now: Instant) -> bool {
+        scene.is_some() && scene == self.scene && self.at.is_some_and(|t| now.saturating_duration_since(t) < REFRESH)
+    }
+
+    /// `scene`: what the frame was drawn from, or `None` when the effect moves.
+    pub fn sent(&mut self, colors: Vec<[u8; 3]>, scene: Option<Scene>, now: Instant) {
         self.colors = colors;
+        self.scene = scene;
         self.at = Some(now);
     }
 
@@ -135,11 +160,36 @@ mod tests {
         let (red, blue) = ([[255, 0, 0]; 4], [[0, 0, 255]; 4]);
         let mut s = Shown::default();
         assert!(s.needs(&red, t0), "nothing sent yet");
-        s.sent(red.to_vec(), t0);
+        s.sent(red.to_vec(), None, t0);
         assert!(!s.needs(&red, t0 + 33 * MS));
         assert!(s.needs(&blue, t0 + 33 * MS));
         assert!(s.needs(&red, t0 + 1000 * MS));
         s.forget();
         assert!(s.needs(&red, t0 + 33 * MS), "the device may show something else");
+    }
+
+    #[test]
+    fn a_still_effect_is_only_worked_out_again_when_something_changes() {
+        let t0 = Instant::now();
+        let scene = Scene { config: 1, desk: 1, level: 1.0 };
+        let mut s = Shown::default();
+        assert!(!s.settled(Some(scene), t0), "nothing sent yet");
+        s.sent(vec![[255, 0, 0]; 4], Some(scene), t0);
+        assert!(s.settled(Some(scene), t0 + 100 * MS));
+        assert!(!s.settled(Some(scene), t0 + 1000 * MS), "time to repeat the frame");
+        assert!(!s.settled(Some(Scene { config: 2, ..scene }), t0 + 100 * MS));
+        assert!(!s.settled(Some(Scene { desk: 2, ..scene }), t0 + 100 * MS));
+        assert!(!s.settled(Some(Scene { level: 0.9, ..scene }), t0 + 100 * MS));
+        s.forget();
+        assert!(!s.settled(Some(scene), t0 + 100 * MS), "the device may show something else");
+    }
+
+    #[test]
+    fn a_moving_effect_never_settles() {
+        let t0 = Instant::now();
+        let mut s = Shown::default();
+        s.sent(vec![[255, 0, 0]; 4], None, t0);
+        assert!(!s.settled(None, t0 + 33 * MS));
+        assert!(!s.settled(Some(Scene { config: 1, desk: 1, level: 1.0 }), t0 + 33 * MS));
     }
 }

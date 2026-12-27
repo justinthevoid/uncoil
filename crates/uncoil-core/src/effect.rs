@@ -295,6 +295,12 @@ impl Effect {
         self.any_live(|e| matches!(e, Effect::AudioMeter { .. }))
     }
 
+    /// True if the lights stay as they are until the config or the desk changes: nothing here follows time,
+    /// key presses or audio.
+    pub fn is_still(&self) -> bool {
+        !self.any_live(|e| !matches!(e, Effect::Static { .. } | Effect::Off | Effect::Studio { .. }))
+    }
+
     fn any_live(&self, f: impl Fn(&Effect) -> bool) -> bool {
         match self {
             Effect::Studio { layers } => layers.iter().any(|l| l.enabled && l.opacity > 0.0 && f(&l.effect)),
@@ -1252,6 +1258,22 @@ mod tests {
             layers[1].enabled = false;
         }
         assert!(!studio.uses_keys(), "a disabled layer doesn't need input");
+    }
+
+    #[test]
+    fn still_effects_are_the_ones_without_time_or_input() {
+        assert!(Effect::Static { color: BLUE }.is_still() && Effect::Off.is_still());
+        assert!(!Effect::default().is_still());
+        assert!(!Effect::Reactive { color: None, fade_s: 1.0 }.is_still());
+        let mut studio = Effect::Studio {
+            layers: vec![layer(Effect::Static { color: BLUE }, Mask::All), layer(Effect::default(), Mask::All)],
+        };
+        assert!(!studio.is_still(), "one moving layer is enough");
+        if let Effect::Studio { layers } = &mut studio {
+            layers[1].enabled = false;
+        }
+        assert!(studio.is_still(), "a disabled layer doesn't move anything");
+        assert_eq!(studio.at(0.0, 1.0, 1.0).color_at(3.0, 2.0), studio.at(9.7, 1.0, 1.0).color_at(3.0, 2.0));
     }
 
     // ---- JSON contract (apps/uncoil/src/lib/types.ts) ----

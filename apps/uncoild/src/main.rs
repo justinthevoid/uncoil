@@ -261,7 +261,8 @@ fn main() -> Result<()> {
 
     loop {
         let now = Instant::now();
-        let dt = now.duration_since(prev).as_secs_f32();
+        // a fade that starts after a rest still takes ordinary steps
+        let dt = now.duration_since(prev).min(TICK * 2).as_secs_f32();
         prev = now;
 
         // hot-reload config
@@ -280,7 +281,7 @@ fn main() -> Result<()> {
                     *shared.config.write().unwrap() = cfg.clone();
                     shared.rearrange(&defs);
                     listeners.sync(&cfg, &shared.inputs, &shared.registry, shared.t0, listeners_active);
-                    shared.generation.fetch_add(1, Ordering::Relaxed);
+                    shared.generation.fetch_add(1, Ordering::Release);
                     log::line("config reloaded");
                 }
                 Err(why) => log::line(&why),
@@ -314,7 +315,8 @@ fn main() -> Result<()> {
         };
         let step = dt / cfg.display.fade_s.max(0.05);
         let lvl = shared.level();
-        shared.set_level(if lvl < target { (lvl + step).min(target) } else { (lvl - step).max(target) });
+        let lvl = if lvl < target { (lvl + step).min(target) } else { (lvl - step).max(target) };
+        shared.set_level(lvl);
         let active = !(cfg!(target_os = "macos")
             && ds == DisplayState::Off
             && cfg.display.off_when_display_off
@@ -387,7 +389,11 @@ fn main() -> Result<()> {
             write_status(&shared, started, ds, &mut selfstat);
         }
 
-        thread::sleep(if shared.level() > 0.0 { TICK } else { Duration::from_millis(250) });
+        thread::sleep(match lvl {
+            _ if lvl != target => TICK,
+            0.0 => Duration::from_millis(250),
+            _ => pace::REST,
+        });
     }
 }
 
@@ -437,8 +443,9 @@ fn spawn_renderer(shared: Arc<Shared>, mut dev: LiveDevice) {
             let mut fps_window = Instant::now();
             loop {
                 let start = Instant::now();
+                // the generation first: a change in between is then seen as one on the next round
+                let g = shared.generation.load(Ordering::Acquire);
                 let cfg = shared.config();
-                let g = shared.generation.load(Ordering::Relaxed);
                 let dg = shared.desk_generation.load(Ordering::Relaxed);
                 if g != gen || dg != desk_gen {
                     let at = shared.inputs.desk().placement(&dev.def);
@@ -482,6 +489,7 @@ fn spawn_renderer(shared: Arc<Shared>, mut dev: LiveDevice) {
                 }
                 let level = shared.level();
                 let dark = level <= 0.0;
+                let scene = cfg.effect.is_still().then_some(pace::Scene { config: g, desk: dg, level });
                 if hw.is_some() || !streams {
                     // no frames go out, so check now and then that the device is still there
                     if last_ping.elapsed() >= Duration::from_secs(2) {
@@ -514,7 +522,7 @@ fn spawn_renderer(shared: Arc<Shared>, mut dev: LiveDevice) {
                             Err(_) => {}
                         }
                     }
-                } else if streams && (!dark || dark_frames < 3) {
+                } else if streams && (!dark || dark_frames < 3) && (dark || !shown.settled(scene, start)) {
                     // once faded out, send a few black frames and then idle (the device holds the frame); only
                     // frames that went out count, so a skipped one (lock busy) does not leave the lights on
                     let t = shared.t0.elapsed().as_secs_f32();
@@ -542,7 +550,7 @@ fn spawn_renderer(shared: Arc<Shared>, mut dev: LiveDevice) {
                             frames += sent as u32;
                             dark_frames += (dark && sent) as u32;
                             if sent {
-                                shown.sent(colors, start);
+                                shown.sent(colors, scene, start);
                             } else {
                                 shown.forget();
                             }
@@ -578,6 +586,8 @@ fn spawn_renderer(shared: Arc<Shared>, mut dev: LiveDevice) {
 
                 let target = if dark || hw.is_some() || !streams {
                     Duration::from_millis(250)
+                } else if shown.settled(scene, start) {
+                    pace::REST
                 } else {
                     Duration::from_secs_f32(1.0 / cfg.fps.clamp(5, 60) as f32)
                 };
