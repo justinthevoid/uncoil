@@ -1,10 +1,11 @@
 //! `uncoil` — command line for the uncoil daemon. Every command goes through uncoild's control pipe; the CLI
-//! never opens a device itself (the daemon owns them and streams lighting).
+//! never opens a device itself (the daemon owns them and streams lighting). Looks are the exception to the pipe:
+//! they live in config.json, which the CLI edits like the app does and the daemon reloads.
 
 use anyhow::{anyhow, bail, Context, Result};
 use serde_json::Value;
 use std::collections::BTreeMap;
-use uncoil_core::config::Status;
+use uncoil_core::config::{Config, Status};
 use uncoil_core::device::{Kind, Support};
 use uncoil_core::features::dial::{DialMode, DialState};
 use uncoil_core::features::hw_effect::{parse_color, Direction, HwEffect, Storage, DEFAULT_WAVE_SPEED};
@@ -26,6 +27,9 @@ usage: uncoil [--json] [--pipe NAME] <command>
   status                               daemon status and its own footprint
   devices                              connected devices
   caps [DEVICE] [--probe]              what a device supports (--probe: ask the device too)
+
+  looks                                saved looks (* marks the one on the desk)
+  look NAME                            put a saved look on the desk
 
   keymap get DEVICE KEY [--layer L]    one key's mapping (L: normal | fn; default normal)
   keymap dump DEVICE [--layer L]       every key on a layer
@@ -104,6 +108,10 @@ struct Opts {
 #[derive(Debug, PartialEq)]
 enum Action {
     Help,
+    /// List the saved looks.
+    Looks,
+    /// Use the look with this name.
+    Look(String),
     /// A daemon command, with the device query if any.
     Call(Option<String>, Command),
     Export {
@@ -164,6 +172,8 @@ fn parse(argv: &[String]) -> Result<(Opts, Action)> {
         [] => Action::Help,
         ["status"] => Action::Call(None, Command::Status),
         ["devices"] => Action::Call(None, Command::Devices),
+        ["looks"] | ["look"] => Action::Looks,
+        ["look", name @ ..] => Action::Look(name.join(" ")),
         ["caps" | "capabilities", rest @ ..] => Action::Call(
             rest.first().map(|s| s.to_string()),
             Command::Capabilities(CapabilitiesArgs { probe: o.probe }),
@@ -410,6 +420,8 @@ fn run(argv: &[String]) -> Result<()> {
     let (o, action) = parse(argv)?;
     match action {
         Action::Help => print!("{HELP}"),
+        Action::Looks => list_looks(&o)?,
+        Action::Look(name) => use_look(&o, &name)?,
         Action::Call(device, cmd) => {
             let mut c = connect(&o)?;
             let v: Value = c.call(device.as_deref(), &cmd)?.into_result()?;
@@ -439,6 +451,62 @@ fn run(argv: &[String]) -> Result<()> {
         Action::Import { device, file, write } => import(&o, &device, &file, write)?,
     }
     Ok(())
+}
+
+/// config.json, or an error: one that can't be read must not be taken for the defaults and saved over.
+fn load_config() -> Result<Config> {
+    match Config::load_reporting() {
+        (c, None) => Ok(c),
+        (_, Some(problem)) => bail!("{problem}"),
+    }
+}
+
+fn list_looks(o: &Opts) -> Result<()> {
+    let c = load_config()?;
+    if o.json {
+        let list: Vec<Value> = c
+            .looks
+            .iter()
+            .map(|l| serde_json::json!({ "name": l.name, "on": c.shows(l), "programs": l.programs }))
+            .collect();
+        println!("{}", serde_json::to_string_pretty(&list)?);
+        return Ok(());
+    }
+    if c.looks.is_empty() {
+        println!("no saved looks yet (save one on the app's Looks page)");
+    }
+    for l in &c.looks {
+        let programs = if l.programs.is_empty() {
+            String::new()
+        } else {
+            format!("  (switches on for {})", l.programs.join(", "))
+        };
+        println!("{} {}{programs}", if c.shows(l) { "*" } else { " " }, l.name);
+    }
+    Ok(())
+}
+
+fn use_look(o: &Opts, name: &str) -> Result<()> {
+    let mut c = load_config()?;
+    let look = find_look(&c, name)?.clone();
+    c.use_look(&look);
+    c.save().with_context(|| format!("save {}", Config::path().display()))?;
+    if o.json {
+        println!("{}", serde_json::json!({ "name": look.name }));
+    } else {
+        println!("{} is on the desk", look.name);
+    }
+    Ok(())
+}
+
+/// A look by name: exactly, else ignoring case.
+fn find_look<'a>(c: &'a Config, name: &str) -> Result<&'a uncoil_core::look::Look> {
+    let lower = name.to_lowercase();
+    c.looks
+        .iter()
+        .find(|l| l.name == name)
+        .or_else(|| c.looks.iter().find(|l| l.name.to_lowercase() == lower))
+        .ok_or_else(|| anyhow!("no look named `{name}` (see `uncoil looks`)"))
 }
 
 fn resolve_id(c: &mut Client, query: &str) -> Option<String> {
@@ -561,6 +629,9 @@ fn show(cmd: &Command, v: Value) -> Result<()> {
             }
             for c in &s.conflicts {
                 println!("  {}", c.detail);
+            }
+            if let Some(look) = &s.look {
+                println!("  showing the look {look}: one of its programs is in front");
             }
             println!(
                 "footprint: {:.1} MB private memory, {:.2}% of one core, {:.2} MB executable",
@@ -705,6 +776,11 @@ fn show(cmd: &Command, v: Value) -> Result<()> {
             );
         }
         Command::EffectSoftware => println!("back to the software effect"),
+        Command::Programs => {
+            for p in serde_json::from_value::<Vec<Program>>(v)? {
+                println!("{:<32} {}", p.exe, p.title);
+            }
+        }
         Command::CheckRun => {
             let list: Vec<FeatureCheck> = serde_json::from_value(v)?;
             for c in list {
@@ -766,6 +842,20 @@ mod tests {
     fn p(s: &str) -> Result<(Opts, Action)> {
         let argv: Vec<String> = s.split_whitespace().map(String::from).collect();
         parse(&argv)
+    }
+
+    #[test]
+    fn looks_are_listed_and_found_by_name() {
+        assert_eq!(p("looks").unwrap().1, Action::Looks);
+        assert_eq!(p("look").unwrap().1, Action::Looks);
+        assert_eq!(p("look Late night").unwrap().1, Action::Look("Late night".into()));
+        let c: Config = serde_json::from_str(
+            r#"{"looks": [{"name": "Night", "effect": {"kind": "off"}}, {"name": "night", "effect": {"kind": "fire"}}]}"#,
+        )
+        .unwrap();
+        assert_eq!(find_look(&c, "night").unwrap().name, "night", "the exact name first");
+        assert_eq!(find_look(&c, "NIGHT").unwrap().name, "Night");
+        assert!(find_look(&c, "day").unwrap_err().to_string().contains("uncoil looks"));
     }
 
     #[test]

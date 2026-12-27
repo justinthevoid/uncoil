@@ -198,6 +198,9 @@ Every effect (Wave, Spectrum, Breathing, Static, Starlight, Fire, Wheel, Reactiv
 ### Studio layers
 A plain list of layers, top first, each row showing its swatch, name, what it covers (Whole desk, device names, or "N lights on …"), and show/hide, move up/down and delete. The selected layer's settings sit in the right panel: name, Covers (Desk / Devices / Lights, any lights across devices), opacity, effect and that effect's settings. "Paint lights" adds a static layer already set to pick lights.
 
+### Looks
+Saved lighting as cards, each lit with its own effect on the keyboard's shape. Clicking a card puts it on the desk; a check and an ink outline mark the one that is there, and words say when a program switched it on. The button on the card opens its details in the right panel: name, the programs it switches on for, replace, share and delete. Using, replacing and deleting offer Undo.
+
 ## Do's and Don'ts
 
 ### Do:

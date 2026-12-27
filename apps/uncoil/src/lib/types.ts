@@ -105,6 +105,22 @@ export interface Config {
 	/** Older configs: `true` means `openrgb.mode = "hardware"`. Kept while the engine still reads it. */
 	openrgb_hardware_rainbow?: boolean;
 	openrgb?: OpenRgbConfig;
+	/** Saved looks, in the order they are listed. */
+	looks?: Look[];
+}
+
+/** The lighting a look keeps. */
+export interface LookLighting {
+	effect: Effect;
+	brightness: number;
+	saturation: number;
+}
+
+/** A named copy of the desk's lighting (`uncoil_core::look::Look`). */
+export interface Look extends LookLighting {
+	name: string;
+	/** Executable names; the engine shows this look while one is in front (Windows). */
+	programs?: string[];
 }
 
 /** How uncoil uses OpenRGB for the PC's other lighting (motherboard, RAM, GPU). */
@@ -173,6 +189,8 @@ export interface Status {
 	conflicts?: Conflict[];
 	/** The live OpenRGB connection. Missing from older engines. */
 	openrgb?: OpenRgbStatus;
+	/** The look showing in place of the config's lighting because one of its programs is in front. */
+	look?: string;
 }
 
 /** A program that drives the same devices, seen running: its name and a plain sentence about what to do. */
@@ -230,6 +248,12 @@ export interface OpenRgbHeld {
 	name: string;
 	/** The program that has it ("Corsair iCUE"). */
 	by: string;
+}
+
+/** A program with a window open (`programs`, `uncoil_core::ipc::Program`). */
+export interface OpenProgram {
+	exe: string;
+	title: string;
 }
 
 export interface UnknownDevice {

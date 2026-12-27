@@ -19,6 +19,12 @@ may change config and device-file formats; such changes are called out under **C
 
 ### Added
 
+- **Saved looks.** Save the desk's lighting under a name on the app's new Looks page, and put it back with one
+  click, from the tray menu or with `uncoil look NAME`.
+  - A look can switch on by itself while a game or app is in front, and the desk goes back to what it had
+    afterwards (Windows only for now). uncoil reads the name of the program in front, and only while a look
+    names a program.
+  - Share a look as a small file, or open one somebody sent you. Your programs are not in the file.
 - **macOS port.** `uncoild`, `uncoil` and the desktop app now build and run on macOS (macOS 11+; Audio meter
   needs macOS 14.2+), using `hidapi`'s `macos-shared-device` feature:
   - Config, status, log, journal and socket live in `~/Library/Application Support/uncoil`.

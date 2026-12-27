@@ -401,6 +401,8 @@ commands! {
     /// Firmware version and, on keyboards, layout and colour variant (`DeviceDetails`); read once per
     /// connection.
     InfoGet = "info.get",
+    /// Programs with a window open now (`Vec<Program>`), to choose one for a look.
+    Programs = "programs",
 }
 
 fn args<T: DeserializeOwned>(cmd: &str, a: Option<&str>) -> Result<T> {
@@ -447,7 +449,9 @@ impl Command {
             gated: gated.to_vec(),
         };
         match self {
-            Command::Status | Command::Devices | Command::Capabilities(_) | Command::CheckRun => p(&[], false, &[]),
+            Command::Status | Command::Devices | Command::Capabilities(_) | Command::CheckRun | Command::Programs => {
+                p(&[], false, &[])
+            }
             // every Razer device answers these reads; never gated
             Command::InfoGet => p(&[], false, &[]),
             Command::KeymapGet(_) | Command::KeymapDump(_) => p(&[Keymap], false, &[]),
@@ -635,6 +639,15 @@ pub struct Conflict {
     pub app: String,
     /// A plain sentence: what it means and what to do.
     pub detail: String,
+}
+
+/// A program with a window open (`programs`). Read when asked for, never kept or logged.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Program {
+    /// Its executable's name (`"witcher3.exe"`), as a look's `programs` lists it.
+    pub exe: String,
+    /// Its window's title, to recognise it by.
+    pub title: String,
 }
 
 /// The live OpenRGB connection (`status.openrgb.state`).
@@ -1042,6 +1055,7 @@ mod tests {
                 write: true,
             }),
             Command::InfoGet,
+            Command::Programs,
         ];
         let mut names = std::collections::HashSet::new();
         for c in cmds {

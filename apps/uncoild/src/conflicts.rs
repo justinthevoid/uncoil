@@ -107,6 +107,12 @@ pub fn running(image: &str) -> bool {
 /// Image names of the running processes (empty if the snapshot fails).
 #[cfg(windows)]
 pub fn process_names() -> Vec<String> {
+    processes().into_iter().map(|(_, name)| name).collect()
+}
+
+/// Id and image name of every running process (empty if the snapshot fails).
+#[cfg(windows)]
+pub fn processes() -> Vec<(u32, String)> {
     use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
     use windows_sys::Win32::System::Diagnostics::ToolHelp::{
         CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
@@ -122,7 +128,7 @@ pub fn process_names() -> Vec<String> {
         let mut ok = Process32FirstW(snap, &mut e);
         while ok != 0 {
             let len = e.szExeFile.iter().position(|&c| c == 0).unwrap_or(e.szExeFile.len());
-            out.push(String::from_utf16_lossy(&e.szExeFile[..len]));
+            out.push((e.th32ProcessID, String::from_utf16_lossy(&e.szExeFile[..len])));
             ok = Process32NextW(snap, &mut e);
         }
         CloseHandle(snap);

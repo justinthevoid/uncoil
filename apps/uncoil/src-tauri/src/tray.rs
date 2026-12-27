@@ -1,4 +1,4 @@
-//! The tray icon: switch the desk effect, open the window, quit. Switching edits config.json the same way
+//! The tray icon: use a saved look, switch the desk effect, open the window, quit. Switching edits config.json the same way
 //! the window does (the engine hot-reloads it) and tells the window to reload its copy.
 
 use std::collections::HashMap;
@@ -13,6 +13,7 @@ const TRAY_ID: &str = "main";
 const OPEN: &str = "open";
 const QUIT: &str = "quit";
 const EFFECT_PREFIX: &str = "effect:";
+const LOOK_PREFIX: &str = "look:";
 
 /// The effects the menu offers, with the names the window uses (src/lib/effects.ts), plus Studio.
 pub const EFFECTS: &[(&str, &str)] = &[
@@ -33,8 +34,30 @@ pub const EFFECTS: &[(&str, &str)] = &[
 #[derive(Default)]
 pub struct TrayState {
     remembered: Mutex<HashMap<String, Effect>>,
-    /// The effect kind the menu shows as chosen, and whether it offers Studio.
-    shown: Mutex<Option<(String, bool)>>,
+    /// What the menu shows now.
+    shown: Mutex<Option<Shown>>,
+}
+
+/// What the menu is built from.
+#[derive(Debug, Clone, PartialEq)]
+struct Shown {
+    /// The chosen effect's kind.
+    effect: String,
+    /// Whether Studio is offered.
+    studio: bool,
+    /// The saved looks by name, and whether each is what the desk shows.
+    looks: Vec<(String, bool)>,
+}
+
+impl Shown {
+    fn new(config: &Config, remembers_studio: bool) -> Shown {
+        let effect = kind_of(&config.effect).unwrap_or_default();
+        Shown {
+            studio: remembers_studio || effect == "studio",
+            effect,
+            looks: config.looks.iter().map(|l| (l.name.clone(), config.shows(l))).collect(),
+        }
+    }
 }
 
 impl TrayState {
@@ -62,15 +85,23 @@ pub fn default_effect(kind: &str) -> Option<Effect> {
     serde_json::from_value(src).ok()
 }
 
-fn build_menu<R: Runtime>(app: &AppHandle<R>, current: &str, studio: bool) -> tauri::Result<Menu<R>> {
+fn build_menu<R: Runtime>(app: &AppHandle<R>, shown: &Shown) -> tauri::Result<Menu<R>> {
     let menu = Menu::new(app)?;
+    for (name, on) in &shown.looks {
+        // a menu reads `&` as "underline the next letter"
+        let label = name.replace('&', "&&");
+        menu.append(&CheckMenuItem::with_id(app, format!("{LOOK_PREFIX}{name}"), label, true, *on, None::<&str>)?)?;
+    }
+    if !shown.looks.is_empty() {
+        menu.append(&PredefinedMenuItem::separator(app)?)?;
+    }
     let mut list: Vec<(&str, &str)> = EFFECTS.to_vec();
-    if studio {
+    if shown.studio {
         list.push(("studio", "Studio"));
     }
     for (kind, label) in list {
-        let item =
-            CheckMenuItem::with_id(app, format!("{EFFECT_PREFIX}{kind}"), label, true, kind == current, None::<&str>)?;
+        let on = kind == shown.effect;
+        let item = CheckMenuItem::with_id(app, format!("{EFFECT_PREFIX}{kind}"), label, true, on, None::<&str>)?;
         menu.append(&item)?;
     }
     menu.append(&PredefinedMenuItem::separator(app)?)?;
@@ -79,22 +110,44 @@ fn build_menu<R: Runtime>(app: &AppHandle<R>, current: &str, studio: bool) -> ta
     Ok(menu)
 }
 
-/// Rebuild the menu if the chosen effect changed since it was built (the window or the file changed it).
+/// Rebuild the menu if the chosen effect or the looks changed since it was built (the window or the file changed it).
 pub fn refresh<R: Runtime>(app: &AppHandle<R>) {
-    let effect = Config::load_reporting().0.effect;
-    let current = kind_of(&effect).unwrap_or_default();
     let state = app.state::<TrayState>();
-    let studio = current == "studio" || state.remembered.lock().is_ok_and(|r| r.contains_key("studio"));
-    let want = Some((current.clone(), studio));
+    let studio = state.remembered.lock().is_ok_and(|r| r.contains_key("studio"));
+    let want = Shown::new(&Config::load_reporting().0, studio);
     let Ok(mut shown) = state.shown.lock() else { return };
-    if *shown == want {
+    if shown.as_ref() == Some(&want) {
         return;
     }
-    if let (Some(tray), Ok(menu)) = (app.tray_by_id(TRAY_ID), build_menu(app, &current, studio)) {
+    if let (Some(tray), Ok(menu)) = (app.tray_by_id(TRAY_ID), build_menu(app, &want)) {
         if tray.set_menu(Some(menu)).is_ok() {
-            *shown = want;
+            *shown = Some(want);
         }
     }
+}
+
+/// Clicking a check item flips its own tick, also when nothing changes; build the menu again to undo that.
+fn rebuild<R: Runtime>(app: &AppHandle<R>) {
+    if let Ok(mut shown) = app.state::<TrayState>().shown.lock() {
+        *shown = None;
+    }
+    refresh(app);
+}
+
+/// Use a saved look from the menu. Like [`switch_effect`], a config.json that can't be read is left alone.
+fn switch_look<R: Runtime>(app: &AppHandle<R>, name: &str) {
+    let (mut config, problem) = Config::load_reporting();
+    let look = config.looks.iter().find(|l| l.name == name).cloned();
+    if let (None, Some(look)) = (problem, look) {
+        if !config.shows(&look) {
+            app.state::<TrayState>().remember(&config.effect);
+            config.use_look(&look);
+            if config.save().is_ok() {
+                let _ = app.emit("config-changed", ());
+            }
+        }
+    }
+    rebuild(app);
 }
 
 /// Switch the desk effect from the menu. A config.json that can't be read is left alone rather than
@@ -102,7 +155,7 @@ pub fn refresh<R: Runtime>(app: &AppHandle<R>) {
 fn switch_effect<R: Runtime>(app: &AppHandle<R>, kind: &str) {
     let (mut config, problem) = Config::load_reporting();
     if problem.is_some() || kind_of(&config.effect).as_deref() == Some(kind) {
-        refresh(app);
+        rebuild(app);
         return;
     }
     let state = app.state::<TrayState>();
@@ -113,7 +166,7 @@ fn switch_effect<R: Runtime>(app: &AppHandle<R>, kind: &str) {
     if config.save().is_ok() {
         let _ = app.emit("config-changed", ());
     }
-    refresh(app);
+    rebuild(app);
 }
 
 /// Show the main window (sizing it first if it never opened) and bring it forward.
@@ -126,12 +179,10 @@ pub fn open_window<R: Runtime>(app: &AppHandle<R>) {
 }
 
 pub fn create<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
-    let effect = Config::load_reporting().0.effect;
-    let current = kind_of(&effect).unwrap_or_default();
-    let studio = current == "studio";
+    let first = Shown::new(&Config::load_reporting().0, false);
     let mut builder = TrayIconBuilder::with_id(TRAY_ID)
         .tooltip("uncoil")
-        .menu(&build_menu(app, &current, studio)?)
+        .menu(&build_menu(app, &first)?)
         .show_menu_on_left_click(cfg!(target_os = "macos"))
         .on_menu_event(|app, event| match event.id().as_ref() {
             OPEN => open_window(app),
@@ -139,6 +190,8 @@ pub fn create<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
             id => {
                 if let Some(kind) = id.strip_prefix(EFFECT_PREFIX) {
                     switch_effect(app, kind);
+                } else if let Some(name) = id.strip_prefix(LOOK_PREFIX) {
+                    switch_look(app, name);
                 }
             }
         })
@@ -156,7 +209,7 @@ pub fn create<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
     }
     builder.build(app)?;
     if let Ok(mut shown) = app.state::<TrayState>().shown.lock() {
-        *shown = Some((current, studio));
+        *shown = Some(first);
     }
     Ok(())
 }
@@ -186,6 +239,19 @@ mod tests {
             );
         }
         assert_eq!(ts.matches("label: '").count(), EFFECTS.len(), "effects.ts and the tray list different effects");
+    }
+
+    #[test]
+    fn the_menu_marks_the_look_on_the_desk() {
+        let mut c: Config = serde_json::from_str(
+            r#"{"looks": [{"name": "Fire", "effect": {"kind": "fire"}}, {"name": "Dark", "effect": {"kind": "off"}}]}"#,
+        )
+        .unwrap();
+        let look = c.looks[1].clone();
+        c.use_look(&look);
+        let shown = Shown::new(&c, false);
+        assert_eq!(shown.looks, [("Fire".to_string(), false), ("Dark".to_string(), true)]);
+        assert_eq!((shown.effect.as_str(), shown.studio), ("off", false));
     }
 
     #[test]

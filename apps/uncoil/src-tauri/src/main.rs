@@ -1,6 +1,6 @@
 //! uncoil desktop GUI. The window is a thin view over `uncoil-core`: it edits the shared config (which
 //! the daemon hot-reloads), previews the effect with the exact engine code, and reads the daemon's status.
-//! A tray icon switches the effect, and a background thread sends battery notifications (tray.rs, battery.rs);
+//! A tray icon switches the look and the effect, and a background thread sends battery notifications (tray.rs, battery.rs);
 //! the app's own preferences live in settings.rs.
 
 // No console window in release builds on Windows.
@@ -20,6 +20,7 @@ use uncoil_core::device::{self, DeviceDef, Kind};
 use uncoil_core::effect::Press;
 use uncoil_core::ipc::{self, Client, Command, OpenRgbDeviceStatus};
 use uncoil_core::layout::{self, Desk, PlacedDevice, Placement};
+use uncoil_core::look::Look;
 
 /// The daemon rewrites status.json continuously; older than this means it is not running.
 const STATUS_STALE_S: u64 = 10;
@@ -98,6 +99,39 @@ fn save_config(app: tauri::AppHandle, seen: tauri::State<ConfigSeen>, config: Co
     drop(seen);
     tray::refresh(&app);
     Ok(())
+}
+
+/// Save a look as a file in the Downloads folder and show it there. Returns the file's name.
+#[tauri::command]
+fn export_look(app: tauri::AppHandle, look: Look) -> Result<String, String> {
+    use tauri::Manager;
+    let dir = app.path().download_dir().map_err(|e| format!("Couldn't find your Downloads folder ({e})."))?;
+    let path = write_new(&dir, &look.file_name(), &look.to_file())
+        .map_err(|e| format!("Couldn't save to {}: {e}.", dir.display()))?;
+    // the file is there either way
+    let _ = tauri_plugin_opener::reveal_item_in_dir(&path);
+    Ok(path.file_name().unwrap_or_default().to_string_lossy().into_owned())
+}
+
+/// Write a new file, never over one that is there: `name.look.json`, then `name (2).look.json`, …
+fn write_new(dir: &std::path::Path, name: &str, text: &str) -> std::io::Result<std::path::PathBuf> {
+    use std::io::Write;
+    let stem = name.strip_suffix(".look.json").unwrap_or(name);
+    let mut n = 1;
+    loop {
+        let path = dir.join(if n == 1 { name.to_string() } else { format!("{stem} ({n}).look.json") });
+        match std::fs::File::create_new(&path) {
+            Ok(mut f) => return f.write_all(text.as_bytes()).map(|()| path),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && n < 1000 => n += 1,
+            Err(e) => return Err(e),
+        }
+    }
+}
+
+/// Check a shared look file's text; the window adds the look to its config.
+#[tauri::command]
+fn read_look(text: String) -> Result<Look, String> {
+    Look::from_file(&text)
 }
 
 /// App-wide state the tray, the window and the battery thread share.
@@ -282,6 +316,8 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             get_config,
             save_config,
+            export_look,
+            read_look,
             get_desk,
             get_device_names,
             preview_frame,
@@ -417,6 +453,17 @@ mod tests {
             assert_eq!(colors.len(), dev.placed.shapes.len());
             assert!(colors.iter().all(|c| c.len() == 7 && c.starts_with('#')));
         }
+    }
+
+    #[test]
+    fn a_saved_look_never_replaces_a_file() {
+        let dir = std::env::temp_dir().join(format!("uncoil-gui-looks-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let first = write_new(&dir, "uncoil Night.look.json", "1").unwrap();
+        let second = write_new(&dir, "uncoil Night.look.json", "2").unwrap();
+        assert_eq!(second.file_name().unwrap(), "uncoil Night (2).look.json");
+        assert_eq!(std::fs::read_to_string(first).unwrap(), "1");
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     fn with_effect(json: &str) -> Config {

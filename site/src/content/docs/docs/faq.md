@@ -70,7 +70,9 @@ writes a status file, a small log and a record of writes to device memory under 
 devices, and answers the app and the CLI over a local named pipe that only your user account can open. The
 one network connection it makes is in live OpenRGB mode, to OpenRGB on `127.0.0.1`. To spot programs that
 would fight it over the devices, it compares the names of running programs against a short list (Synapse,
-Razer Chroma, OpenRGB, SignalRGB) and keeps only the names that match.
+Razer Chroma, OpenRGB, SignalRGB) and keeps only the names that match. If you set a
+[look](/docs/configuration/#looks) to switch on for a program, it also reads the name of the program in front
+while that look exists, and never logs or stores it.
 
 ## Does it need administrator rights?
 

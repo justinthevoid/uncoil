@@ -16,6 +16,7 @@ mod control;
 mod exec;
 #[cfg(any(test, feature = "fake"))]
 mod fake;
+mod front;
 mod inputs;
 mod log;
 mod openrgb;
@@ -56,6 +57,7 @@ const TIMER_TICK: Duration = Duration::from_millis(16);
 
 /// State shared between the main loop and device threads.
 struct Shared {
+    /// What the desk shows: config.json, with the look of the program in front over it if it has one.
     config: RwLock<Arc<Config>>,
     /// Bumped whenever the config changes, so threads re-place their LEDs and drop firmware effects.
     generation: AtomicU32,
@@ -80,6 +82,8 @@ struct Shared {
     status: Arc<Mutex<Status>>,
     /// Key presses (positions only), audio level and desk geometry for the effects.
     inputs: Arc<inputs::Inputs>,
+    /// The look shown because one of its programs is in front (for status).
+    look: Mutex<Option<String>>,
     /// Live OpenRGB: its state and the external devices it puts on the desk.
     openrgb: openrgb_live::Live,
 }
@@ -93,6 +97,23 @@ impl Shared {
     }
     fn config(&self) -> Arc<Config> {
         self.config.read().unwrap().clone()
+    }
+
+    /// Show `base` (config.json), or the look of the program in front over it. Returns whether that look
+    /// changed. Only the lighting differs, so no device has to be placed or prepared again.
+    fn show(&self, base: &Config, front: Option<&str>) -> bool {
+        let (config, name) = base.shown_with(front);
+        *self.config.write().unwrap() = Arc::new(config);
+        let mut shown = self.look.lock().unwrap();
+        let changed = *shown != name;
+        if changed {
+            log::line(&match &name {
+                Some(n) => format!("look {n:?}: one of its programs is in front"),
+                None => "back to the desk's own lighting".to_string(),
+            });
+            *shown = name;
+        }
+        changed
     }
 
     /// Rebuild the desk from the config, the connected devices and the OpenRGB devices being driven. Returns
@@ -210,7 +231,7 @@ fn main() -> Result<()> {
         log::line(&format!("device file left out: {e}"));
     }
     let shared = Arc::new(Shared {
-        config: RwLock::new(Arc::new(config)),
+        config: RwLock::new(Arc::new(config.clone())),
         generation: AtomicU32::new(0),
         desk_generation: AtomicU32::new(0),
         unknown: Mutex::new(Vec::new()),
@@ -224,8 +245,12 @@ fn main() -> Result<()> {
         journal: Arc::new(exec::Journal { path: Some(exec::Journal::default_path()) }),
         status,
         inputs: Arc::new(inputs::Inputs::new()),
+        look: Mutex::new(None),
         openrgb: openrgb_live::Live::default(),
     });
+    // config.json as last read; `shared.config` may have a look over it
+    let mut base = config;
+    let mut front = front::Front::default();
     if !cfg!(target_os = "macos") {
         openrgb_live::spawn(shared.clone());
     }
@@ -276,8 +301,9 @@ fn main() -> Result<()> {
             // a broken file keeps what is running (logged once per change of the file)
             match Config::reload() {
                 Ok(cfg) => {
-                    let cfg = Arc::new(cfg);
-                    *shared.config.write().unwrap() = cfg.clone();
+                    base = cfg;
+                    shared.show(&base, front.program());
+                    let cfg = shared.config();
                     shared.rearrange(&defs);
                     listeners.sync(&cfg, &shared.inputs, &shared.registry, shared.t0, listeners_active);
                     shared.generation.fetch_add(1, Ordering::Relaxed);
@@ -285,6 +311,10 @@ fn main() -> Result<()> {
                 }
                 Err(why) => log::line(&why),
             }
+        }
+        // a look can wait for a program: follow the one in front (only while some look does)
+        if front.follow(base.looks_follow_programs(), now) && shared.show(&base, front.program()) {
+            listeners.sync(&shared.config(), &shared.inputs, &shared.registry, shared.t0, listeners_active);
         }
         let cfg = shared.config();
 
@@ -683,6 +713,7 @@ fn write_status(shared: &Shared, started: u64, ds: DisplayState, me: &mut selfst
         unknown_devices: shared.unknown.lock().unwrap().clone(),
         conflicts: shared.conflicts.lock().unwrap().clone(),
         openrgb: shared.openrgb.status(),
+        look: shared.look.lock().unwrap().clone(),
     };
     *shared.status.lock().unwrap() = st.clone();
     let path = Status::path();

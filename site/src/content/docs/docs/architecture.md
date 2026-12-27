@@ -40,6 +40,10 @@ under 1% of one core while animating (memory and CPU measured on an earlier buil
   against a short list: Razer Synapse, the Razer Chroma SDK services, OpenRGB (unless it is uncoil's own live
   server) and SignalRGB. Matches go into the status file as `conflicts`, are logged once, and the app shows a
   notice.
+- **Looks that follow a program** (Windows): only while a look in the config names a program, the main loop
+  reads which program is in front, 4 times a second, and shows that program's look after seeing it twice. This
+  happens in memory; `config.json` stays as you left it. The log and the status file name the look, never the
+  program.
 - **The control pipe** `\\.\pipe\uncoil` serves the app and the CLI. Commands for a device (key maps, the
   dial, the screen, firmware effects, DPI, poll rate, power, read-only checks) are queued to that device's
   thread and run between two frames, so the daemon stays the only thing that talks to the hardware. Only the
@@ -152,6 +156,6 @@ drives (`{id, name, leds, zones}`), and `ours` says whether the running OpenRGB 
   rate, scroll mode and Smart Reel are confirmed (2026-10-07).
 - What each command-dial mode does, and OLED images for the BlackWidow, which need more capture first. See
   [Protocol](/docs/protocol/#still-to-map).
-- Named profiles, per-app profiles, and an installer for the daemon.
+- An installer for the daemon.
 
 None of these are released; this page will say when they are.

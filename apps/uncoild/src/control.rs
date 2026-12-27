@@ -256,6 +256,7 @@ impl Control {
         match &cmd {
             Command::Status => Ok(ipc::raw(&*self.status.lock().unwrap())),
             Command::Devices => Ok(ipc::raw(&self.registry.infos())),
+            Command::Programs => Ok(ipc::raw(&crate::front::open_programs())),
             Command::Capabilities(a) => {
                 let connected: Vec<String> = self.registry.infos().into_iter().map(|d| d.id).collect();
                 let defs: Vec<&Arc<DeviceDef>> = match &req.device {

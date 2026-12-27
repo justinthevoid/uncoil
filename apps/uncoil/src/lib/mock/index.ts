@@ -6,7 +6,7 @@
 // The colour maths is the shared port in ../effect.ts (uncoil_core::{color::rainbow, effect}), studio masks,
 // simulated key presses and audio level included.
 import desk from './desk.json';
-import type { AppSettings, Config, Conflict, DeskDevice, OpenRgbDevice, OpenRgbStatus, PreviewPress, Shape, Status } from '../types';
+import type { AppSettings, Config, Conflict, DeskDevice, Look, OpenRgbDevice, OpenRgbStatus, PreviewPress, Shape, Status } from '../types';
 import { deskInputs, frameWith, hex } from '../effect';
 import { defaultConfig } from './config';
 import { PROGRAMS } from './programs';
@@ -16,7 +16,7 @@ let appSettings: AppSettings = { close_to_tray: false, start_in_tray: false, bat
 
 const param = (name: string) => (typeof location !== 'undefined' ? new URLSearchParams(location.search).get(name) : null);
 
-/** `?conflict=1` in the dev URL shows Synapse running, to see the notice. */
+/** `?look=Name` in the dev URL has the engine showing that look for its program. `?conflict=1` in the dev URL shows Synapse running, to see the notice. */
 function conflicts(): Conflict[] {
 	if (!param('conflict')) return [];
 	return [
@@ -90,7 +90,8 @@ function status(): Status {
 		],
 		unknown_devices: [{ product_id: 0x0ffe, interfaces: [0, 1, 2] }],
 		conflicts: conflicts(),
-		openrgb: openrgb()
+		openrgb: openrgb(),
+		look: param('look') ?? undefined
 	};
 }
 
@@ -137,6 +138,19 @@ export async function mockInvoke<T>(cmd: string, args: Record<string, unknown> =
 		case 'save_config':
 			stored = structuredClone(config!);
 			return undefined as T;
+		case 'export_look':
+			return `uncoil ${(args.look as Look).name}.look.json` as T;
+		case 'read_look': {
+			// the real check is uncoil_core::look::Look::from_file
+			let file: Partial<Look> & { uncoil_look?: number } = {};
+			try {
+				file = JSON.parse(args.text as string);
+			} catch {
+				// not JSON: refused below
+			}
+			if (file.uncoil_look !== 1 || !file.effect) throw "This file isn't an uncoil look.";
+			return { name: file.name ?? 'Shared look', effect: file.effect, brightness: file.brightness ?? 1, saturation: file.saturation ?? 1 } as T;
+		}
 		case 'get_device_names':
 			return Object.fromEntries(desk.map((d) => [d.id, d.name])) as T;
 		case 'get_desk':

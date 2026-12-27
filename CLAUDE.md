@@ -14,7 +14,7 @@ crates/uncoil-core         pure logic: report format (proto.rs), colour, effects
 crates/uncoil-hid          hidapi transport, per-device quirks, display-power watcher, guard.rs (shared Razer lock)
 crates/uncoil-openrgb      OpenRGB SDK client (std only, localhost)
 apps/uncoild               daemon: main loop, log.rs, openrgb.rs (hand-off / live OpenRGB server),
-                           openrgb_live.rs, conflicts.rs, selfstat.rs,
+                           openrgb_live.rs, conflicts.rs, front.rs (looks that follow a program), selfstat.rs,
                            control pipe (pipe.rs, control.rs, exec.rs), read-only checks (checks.rs),
                            key/audio inputs for reactive effects (inputs.rs); see docs/ARCHITECTURE.md
 apps/uncoil-cli            the `uncoil` CLI: talks to uncoild over \\.\pipe\uncoil, never to devices

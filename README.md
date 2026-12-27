@@ -45,6 +45,9 @@ to change something and closed again (or kept in the tray / menu bar, if you lik
   desk keeps its own. Each effect card shows the effect itself, running.
 - **Studio.** Stack effects as layers with opacity, and limit each layer to the whole desk, chosen devices or
   lights you paint on any device. Reactive and ripple only ever learn where a key is, never which key it was.
+- **Saved looks.** Save your lighting under a name and switch with one click, from the tray menu or with
+  `uncoil look NAME`. A look can switch on by itself while a game or app is in front (Windows only for now),
+  and you can share one as a small file.
 - **Your devices, drawn.** The app draws each device from above as line art traced from its product photo:
   keyboards with their real case, screen and dial, mice with their buttons, mats and docks with their lights.
   With live OpenRGB, a PC page shows the motherboard, memory, graphics card, fans and cooler where they sit
@@ -82,7 +85,7 @@ to change something and closed again (or kept in the tray / menu bar, if you lik
   rights) and close a running OpenRGB in your session first. While the live server runs, any program on
   this PC can change that lighting too (OpenRGB's SDK has no authentication). See
   [configuration](site/src/content/docs/docs/configuration.md#openrgb) and [SECURITY.md](SECURITY.md).
-- **A tray icon** while the desktop app runs: switch the effect from it and, if you choose, keep the app there
+- **A tray icon** while the desktop app runs: switch the effect or a saved look from it and, if you choose, keep the app there
   when its window closes or start it there with Windows. The app also notifies you when a wireless device's
   battery runs low or finishes charging.
 
@@ -324,10 +327,9 @@ Nothing here has a date.
 
 - **Command dial and OLED:** the dial's per-mode functions and custom images for the BlackWidow's screen
   (today: the active dial mode and the screen's brightness).
-- **Profiles:** named sets of effect and device settings, and switching onboard profiles.
+- **Profiles:** device settings (key maps, DPI) as part of a saved look, and switching onboard profiles.
 - **More devices:** confirming the experimental ones, community device files and a guided, privacy-safe
   capture tool.
-- **Per-app profiles:** switch lighting when a given program is in front.
 - **Releases:** published binaries and an installer that sets up the daemon.
 
 ## Contributing

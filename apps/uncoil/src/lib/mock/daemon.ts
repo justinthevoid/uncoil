@@ -133,6 +133,11 @@ export async function mockDaemon(cmd: string, device: string | null, args: Recor
 	await sleep(120 + Math.random() * 120);
 	const layer = ((args.layer as string) === 'fn' ? 'hypershift' : (args.layer as Layer)) ?? 'normal';
 	switch (cmd) {
+		case 'programs':
+			return [
+				{ exe: 'chrome.exe', title: 'uncoil - Google Chrome' },
+				{ exe: 'witcher3.exe', title: 'The Witcher 3' }
+			];
 		case 'devices':
 			return structuredClone(state.devices);
 		case 'capabilities':

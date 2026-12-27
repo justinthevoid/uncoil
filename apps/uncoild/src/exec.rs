@@ -330,7 +330,9 @@ pub fn run(
             }
             Ok(Outcome::value(ipc::raw(&checks.details)))
         }
-        Command::Status | Command::Devices | Command::Capabilities(_) => bail!("{:?} is answered by the daemon", cmd),
+        Command::Status | Command::Devices | Command::Capabilities(_) | Command::Programs => {
+            bail!("{:?} is answered by the daemon", cmd)
+        }
     }
 }
 

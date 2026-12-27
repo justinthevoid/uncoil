@@ -39,6 +39,7 @@ This is what uncoil runs when there is no config file at all:
 | `fps` | integer | `30` | Frames per second sent to each device, clamped to 5–60. |
 | `display` | object | see below | How lighting follows the display. See [Display](#display). |
 | `desk` | object | `{}` | Where each device sits on the desk. See [Desk](#desk). |
+| `looks` | list | none | Lighting saved under a name. See [Looks](#looks). |
 | `openrgb_hardware_rainbow` | boolean | `false` | Older switch for the OpenRGB hand-off; `true` means `openrgb.mode` `"hardware"` when that isn't set. See [below](#openrgb). |
 | `openrgb` | object | `{ "devices": [] }` | What uncoil does with OpenRGB for the motherboard, GPU and RAM: off, a hand-off at sign-in, or live. See [below](#openrgb). |
 
@@ -234,6 +235,41 @@ move one, give its centre like any other device:
 
 The app's Devices page lists them by name under "Through OpenRGB"; `uncoil --json status` gives their ids
 under `openrgb.devices`.
+
+## Looks
+
+A look is lighting saved under a name. The app's **Looks** page writes them; by hand they look like this:
+
+```json
+"looks": [
+  {
+    "name": "Late night",
+    "effect": { "kind": "static", "color": [255, 120, 40] },
+    "brightness": 0.35,
+    "saturation": 1.0,
+    "programs": ["witcher3.exe"]
+  }
+]
+```
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `name` | string | required | What the app, the tray menu and `uncoil look` call it. |
+| `effect` | object | required | Any [effect](#effects), Studio included. |
+| `brightness`, `saturation` | number, 0–1 | `1.0` | As at the top level. |
+| `programs` | list of names | none | Show this look while one of these programs is in front. Upper or lower case and `.exe` don't matter. Windows only. |
+
+Using a look copies its effect, brightness and saturation to the top level of the file. `uncoil looks` lists
+them, and `uncoil look late night` uses one.
+
+A look that switches on for a program is different: the engine shows it while that program is in front and goes
+back to the top-level lighting afterwards, without changing the file. If two looks name the same program, the
+first one wins. `status.json` has the look's name in `look` while this is happening. uncoil reads which program
+is in front only while a look names a program, and never logs or stores it.
+
+**Sharing.** "Save as a file to share" puts a `.look.json` file in your Downloads folder with the look's name,
+effect, brightness and saturation. Your programs are left out. "Open a look file" adds one to your looks: files
+over 1 MB or with more than 64 Studio layers are refused, and numbers out of range are brought back into it.
 
 ## `openrgb`
 

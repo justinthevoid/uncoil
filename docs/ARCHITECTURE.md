@@ -59,6 +59,8 @@ hand-off or the server itself.
 | `apps/uncoild/src/openrgb.rs` | the OpenRGB task's side: the hardware hand-off (targets from `openrgb.devices`, plain names only) or the live SDK server (`OpenRGB.json` merged and written, OpenRGB started on 127.0.0.1 in a kill-on-close job); `taskkill` scoped to the current session on Windows (never force-killed on Unix/macOS); OpenRGB given the admin-only `--config` folder (`%ProgramData%\uncoil\openrgb` on Windows). OpenRGB integration is unavailable on macOS | process launch, one settings file |
 | `apps/uncoild/src/openrgb_live.rs` | the daemon's live OpenRGB client thread: which OpenRGB devices to drive, their desk devices, a frame per tick, `status.openrgb` | via `uncoil-openrgb` |
 | `apps/uncoild/src/conflicts.rs` | other programs driving the same devices, by process image name (`status.conflicts`); Toolhelp snapshot on Windows, `proc_listallpids` + `proc_pidpath` (fallback `proc_name`) on macOS | OS process list |
+| `crates/uncoil-core/src/look.rs` | saved looks: using one, which one a program switches on, the share file and its checks | none |
+| `apps/uncoild/src/front.rs` | the program in front and the programs with a window, by executable name, for looks that follow a program (Windows; nothing elsewhere) | Win32 windows |
 | `apps/uncoild/src/winsec.rs` | is the process elevated; redirection-safe writes (`O_NOFOLLOW`, `nlink == 1` on Unix; reparse-point checks on Windows); the admin-only folder check (Administrators/SYSTEM on Windows; root-owned `mode & 0o022 == 0` on Unix); system folder and session id (Windows) | OS security APIs |
 | `apps/uncoild/src/pipe.rs` | control channel server: named pipe on Windows, Unix domain socket on Unix/macOS (`0o700` dir check, `O_NOFOLLOW` `flock`, `is_socket()` unlink guard, `0o600` socket, `getpeereid`/`SO_PEERCRED`); closes connections idle for 5 minutes | pipe / socket |
 | `apps/uncoild/src/control.rs` | request router, device registry, job queues | channels |
@@ -233,6 +235,7 @@ gets the typed values for free. Spec strings instead of tagged JSON objects, and
 | `oled.set` | `brightness`, `write` | before / after | **yes** |
 | `effect.hw` | `effect`, `storage` (`session`/`onboard`), `write` | `{effect, storage}` | only with `storage: onboard` |
 | `effect.software` | | | |
+| `programs` | | `[{exe, title}]`, programs with a window, for choosing one on the Looks page; empty outside Windows | |
 | `check.run` | | `[{feature, state, detail}]`, state `passed` / `failed` / `untested` / `not_needed` | |
 | `performance.get` | | `{dpi, dpi_min, dpi_max, stages, stages_max, poll_hz, poll_rates}` | |
 | `performance.set` | `dpi` (`{x, y}`), `stages` (`{active, list}`), `poll_hz`, `write` | `dpi` alone: the new state; else before / after | `stages`, `poll_hz` (and `dpi` on `varstore` mice) |
@@ -242,8 +245,9 @@ gets the typed values for free. Spec strings instead of tagged JSON objects, and
 | `scroll.set` | `mode`, `acceleration`, `smart_reel`, `write` | before / after; only what differs is sent | **yes** |
 | `info.get` | | `{firmware, layout, layout_code, variant}`; firmware on every device, layout and colour variant on keyboards | |
 
-`status` also carries `conflicts` (`[{app, detail}]`, see [Sharing devices](#sharing-devices-with-other-programs))
-and `openrgb` (`{state, detail, devices, ours}`, see [Live OpenRGB](#live-openrgb)).
+`status` also carries `conflicts` (`[{app, detail}]`, see [Sharing devices](#sharing-devices-with-other-programs)),
+`openrgb` (`{state, detail, devices, ours}`, see [Live OpenRGB](#live-openrgb))
+and `look` (the name of the look a program switched on, else absent).
 
 `info.get` works on any device, supported or experimental, and is never gated by a check: it sends only
 `00/81` and, on keyboards, `00/86`, never `00/82` (the serial number). It is read once per connection and
@@ -366,6 +370,18 @@ Each program found becomes one entry in `status.conflicts` (`{app, detail}`, `de
 what to do), logged once when it appears (`Razer Synapse is running and may fight uncoil over the devices`)
 and again only after it went away and came back. The app shows them as a notice; `uncoil status` prints
 them.
+
+## Looks that follow a program
+
+`Config.looks` holds saved lighting. The main loop keeps two configs: the file as read (`base`) and the one the
+renderers use (`shared.config`), which is `base` with a look's effect, brightness and saturation over it while
+that look's program is in front (`Config::shown_with`). The daemon never writes `config.json`, so leaving the
+program brings back exactly what was there, and an edit made meanwhile applies to `base`.
+
+`front.rs` reads the foreground window's process name every 250 ms, only while some look names a program. A
+program counts once it is seen twice in a row, so Alt-Tab doesn't flicker; when nothing can be read (the
+desktop switching, an elevated prompt) the last answer stands. Switching doesn't move devices or prepare them
+again. The log names the look, never the program.
 
 ## Writes are explicit, read back and logged
 

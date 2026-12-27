@@ -3,6 +3,7 @@
 
 use crate::effect::Effect;
 use crate::layout::Placement;
+use crate::look::Look;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -24,6 +25,9 @@ pub struct Config {
     pub openrgb_hardware_rainbow: bool,
     /// What uncoil does with OpenRGB (motherboard, GPU, RAM). Off by default, with no built-in device list.
     pub openrgb: OpenRgb,
+    /// Saved looks, in the order they are listed.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub looks: Vec<Look>,
 }
 
 /// How uncoil uses OpenRGB for the PC's other lighting.
@@ -161,6 +165,7 @@ impl Default for Config {
             desk: HashMap::new(),
             openrgb_hardware_rainbow: false,
             openrgb: OpenRgb::default(),
+            looks: Vec::new(),
         }
     }
 }
@@ -305,6 +310,9 @@ pub struct Status {
     /// The live OpenRGB client.
     #[serde(default)]
     pub openrgb: crate::ipc::OpenRgbStatus,
+    /// The look showing in place of the config's lighting because one of its programs is in front.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub look: Option<String>,
 }
 
 /// A Razer device uncoil has no definition for: its product id and the HID interface numbers it shows.

@@ -3,7 +3,7 @@
 // Outside Tauri (plain `bun run dev` in a browser, for design work) calls go to a local mock instead.
 // The mock is a dynamic import, so it ships as a separate chunk the Tauri app never loads.
 import { invoke as tauriInvoke } from '@tauri-apps/api/core';
-import type { AppSettings, Config, DeskDevice, PreviewPress, Status, OpenRgbDevice } from './types';
+import type { AppSettings, Config, DeskDevice, Look, PreviewPress, Status, OpenRgbDevice } from './types';
 
 export const inTauri = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
 
@@ -15,6 +15,10 @@ async function invoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T
 
 export const getConfig = () => invoke<Config>('get_config');
 export const saveConfig = (config: Config) => invoke<void>('save_config', { config });
+/** Save a look as a file in the Downloads folder; resolves to the file's name. */
+export const exportLook = (look: Look) => invoke<string>('export_look', { look });
+/** Check a shared look file's text; rejects with plain words when it can't be used. */
+export const readLook = (text: string) => invoke<Look>('read_look', { text });
 /** `connected`: ids of connected devices, so experimental devices with a layout join the desk. */
 /** `external`: the devices OpenRGB reports (`status.openrgb.devices`), drawn as the PC column. */
 export const getDesk = (config: Config, connected: string[] = [], external: OpenRgbDevice[] = []) =>

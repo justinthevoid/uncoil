@@ -45,7 +45,7 @@
 			<Toggle
 				label={isMac ? 'Keep uncoil in the menu bar when the window closes' : 'Keep uncoil in the tray when the window closes'}
 				bind:checked={settings.close_to_tray}
-				hint={isMac ? 'Closing the window hides it instead of quitting. The menu bar icon opens it again and switches the desk effect; Quit is in its menu.' : 'Closing the window hides it instead of quitting. The tray icon opens it again and switches the desk effect; Quit is in its menu.'}
+				hint={isMac ? 'Closing the window hides it instead of quitting. The menu bar icon opens it again and switches the desk effect or look; Quit is in its menu.' : 'Closing the window hides it instead of quitting. The tray icon opens it again and switches the desk effect or look; Quit is in its menu.'}
 			/>
 			<Toggle
 				label={isMac ? 'Start in the menu bar at login' : 'Start in the tray when Windows starts'}

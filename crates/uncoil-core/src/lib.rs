@@ -10,6 +10,7 @@
 //! * [`features`] — device features beyond lighting frames: firmware effects, key maps, profiles, the
 //!   OLED command dial and display (report builders + reply parsers)
 //! * [`ipc`]     — the daemon's control-pipe protocol, shared by the CLI and the GUI
+//! * [`look`]    — named copies of the desk's lighting: using, matching to programs, sharing as a file
 //! * [`owners`]  — programs that light PC parts themselves, and which devices uncoil leaves them
 
 pub mod color;
@@ -19,6 +20,7 @@ pub mod effect;
 pub mod features;
 pub mod ipc;
 pub mod layout;
+pub mod look;
 pub mod owners;
 pub mod proto;
 pub mod scancode;

@@ -126,6 +126,13 @@ over a local control channel (a named pipe on Windows, a Unix domain socket on m
   talking to … right now"; that is a nuisance, not an escalation. To spot conflicting programs, the daemon
   takes a process snapshot at every rescan and compares only the image names against a short list (Synapse,
   the Chroma SDK services, OpenRGB, SignalRGB); only the matching program's name is kept, shown or logged.
+- **The program in front (saved looks, Windows).** Only while a look in `config.json` names a program, the
+  daemon reads the executable name of the program that owns the foreground window, 4 times a second
+  (`apps/uncoild/src/front.rs`). It holds the current name in memory to choose the look and never logs, stores
+  or sends it; the log and `status.json` name the look. Window titles are read only when the app asks for the
+  list of open programs to choose from (`programs` on the control channel), and are not kept.
+- **Look files.** A look someone shares is untrusted input: size, layer count, name and numbers are checked or
+  brought into range (`crates/uncoil-core/src/look.rs`) and any programs in it are dropped.
 
 ### Key presses and audio level (reactive and audio effects)
 
