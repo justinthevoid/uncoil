@@ -1,0 +1,61 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+# CodeRabbit reviews pull requests here (free for public repositories). It also reads CLAUDE.md by itself.
+# Pull requests from forks use main's copy of this file.
+
+reviews:
+  profile: chill
+
+  # Leave out what a small project doesn't need in every summary.
+  in_progress_fortune: false
+  sequence_diagrams: false
+  estimate_code_review_effort: false
+  suggested_labels: false
+  suggested_reviewers: false
+
+  auto_review:
+    ignore_usernames: ["dependabot[bot]"]
+
+  # Generated files.
+  path_filters:
+    - "!**/*.lock"
+    - "!THIRD_PARTY_NOTICES.md"
+    - "!apps/uncoil/src/lib/mock/**/*.json"
+    - "!docs/protocol-catalog.json"
+    - "!tools/reference/device-research/razer-devices.json"
+
+  path_instructions:
+    - path: "{crates/uncoil-hid,crates/uncoil-core/src/features,apps/uncoild/src}/**/*.rs"
+      instructions: >-
+        This code writes to real hardware, and some writes survive a power cycle. Flag any new write to a
+        device's onboard memory that doesn't first read the current value or wait for a passed check, any
+        path (errors and early returns included) that leaves a device in driver mode, and any probing of
+        "set" command ids. Check changes against the quirks in docs/PROTOCOL.md.
+    - path: "devices/**/*.toml"
+      instructions: >-
+        Values must come from a named source or a test on the real device, credited in the header comment.
+        A device nobody has tested says `support = "experimental"`; anything a tester couldn't check is
+        listed in `unverified`.
+    - path: "apps/uncoil/src/**/*.svelte"
+      instructions: >-
+        Svelte 5 runes. Look for effects that rerun on every status poll and overwrite unsaved edits, states
+        that can only be told apart by colour, controls without a keyboard path or visible focus, and motion
+        that ignores prefers-reduced-motion.
+
+  # It reviews; it doesn't push commits or open pull requests.
+  finishing_touches:
+    unit_tests:
+      enabled: false
+    autofix:
+      enabled: false
+    fix_ci:
+      enabled: false
+    resolve_merge_conflict:
+      enabled: false
+
+knowledge_base:
+  code_guidelines:
+    filePatterns: ["CONTRIBUTING.md", "DESIGN.md"]
+
+issue_enrichment:
+  planning:
+    enabled: false
