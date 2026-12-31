@@ -31,7 +31,7 @@ EXPERIMENTAL = ROOT / "devices/experimental"
 KEYIDS = ROOT / "docs/blackwidow-keyids.json"
 
 KINDS = {"keyboard", "mouse", "mousemat", "headset", "other"}
-FEATURES = {"lighting", "hw_effects", "keymap", "profiles", "dial", "oled", "dpi", "poll_rate", "power", "scroll"}
+FEATURES = {"lighting", "hw_effects", "keymap", "profiles", "dial", "oled", "dpi", "poll_rate", "power", "scroll", "macros"}
 CONNECTIONS = {"wired", "dongle", "bluetooth"}
 TXN = {0x1F, 0x3F, 0x9F, 0xFF}
 GROUPS = {"frame", "effect", "keymap", "profile", "dpi", "poll", "power", "low_battery", "scroll", "device"}
