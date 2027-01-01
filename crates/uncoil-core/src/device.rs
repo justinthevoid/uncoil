@@ -862,7 +862,7 @@ mod tests {
         assert_eq!((p.kind, p.rates.as_slice(), p.set_twice), (PollKind::Classic, &[125, 500, 1000][..], false));
         assert_eq!(m.power, Some(PowerDef { battery: true, idle: true, low_battery: true }));
         // supported device; DPI and poll rate are confirmed on it, power and scroll still wait for a check
-        assert_eq!(m.unverified, vec![Feature::Power, Feature::Scroll, Feature::Macros]);
+        assert_eq!(m.unverified, vec![Feature::Power, Feature::Scroll]);
         assert_eq!(m.scroll, Some(ScrollDef { mode: true, acceleration: true, smart_reel: true, v2_mode: false }));
         assert!(m.needs_check(Feature::Scroll) && m.needs_check(Feature::Power));
         assert!(!m.needs_check(Feature::Dpi) && !m.needs_check(Feature::PollRate));

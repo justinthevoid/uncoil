@@ -38,8 +38,8 @@ may change config and device-file formats; such changes are called out under **C
   installing without the app. `install-task.ps1` has a new `-KeepOptions` switch for updating the same way.
 - **Macros.** Create, change and delete macros stored in the keyboard or mouse, from a new Macros page (typed
   or recorded) or `uncoil macro`, and give them to a key: once, while held, or on and off. They play without
-  uncoil. The format is prior art from secbird and razerqdhid and not yet confirmed on uncoil's own devices,
-  so a read-only check comes first; everything written is read back, and a failed change puts the old macro
+  uncoil. The format is prior art from secbird and razerqdhid. A simple macro is confirmed on the Basilisk V3 Pro;
+  the BlackWidow V4 Pro 75% isn't confirmed, so a read-only check comes first there. Everything written is read back, and a failed change puts the old macro
   back. See `docs/PROTOCOL.md`.
 - **macOS port.** `uncoild`, `uncoil` and the desktop app now build and run on macOS (macOS 11+; Audio meter
   needs macOS 14.2+), using `hidapi`'s `macos-shared-device` feature:

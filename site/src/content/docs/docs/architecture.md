@@ -155,7 +155,7 @@ drives (`{id, name, leds, zones}`), and `ours` says whether the running OpenRGB 
 - Confirming the [experimental devices](/docs/devices/#experimental), and on the Basilisk V3 Pro the power
   commands (its low-battery byte reads an unexplained `0x4C`) and scroll acceleration; DPI, stages, poll
   rate, scroll mode and Smart Reel are confirmed (2026-10-07).
-- Confirming [macros](/docs/protocol/#macros) on the BlackWidow and the Basilisk V3 Pro.
+- Confirming [macros](/docs/protocol/#macros) on the BlackWidow.
 - What each command-dial mode does, and OLED images for the BlackWidow, which need more capture first. See
   [Protocol](/docs/protocol/#still-to-map).
 

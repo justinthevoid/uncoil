@@ -43,7 +43,7 @@
     {
       "detail": null,
       "feature": "macros",
-      "state": "untested"
+      "state": "not_needed"
     }
   ],
   "connected": true,
@@ -145,7 +145,6 @@
   "support": "supported",
   "unverified": [
     "power",
-    "scroll",
-    "macros"
+    "scroll"
   ]
 }

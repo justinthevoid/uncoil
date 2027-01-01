@@ -326,14 +326,17 @@ Tool: `tools/reference/obm_set_fnp.py`; the daemon equivalent is
 
 ## Macros
 
-Class `06`. **Read on uncoil's own devices, never written (2026-12-27):** storage, count and ids answered on the
+Class `06`. **Confirmed on the Basilisk V3 Pro (firmware 2.01, wired, 2027-01-01):** a two-key macro was
+created, read back, given to a button with function 3, played by pressing it and deleted. Not tried there: functions
+4, 5 and 15, replacing a macro, and mouse, wheel and wait steps. **Only read on the BlackWidow (2026-12-27).**
+Storage, count and ids answered on the
 BlackWidow V4 Pro 75% (firmware 1.03: 100 macros, 307,200 bytes, all free) and the Basilisk V3 Pro (firmware
-2.01, wired: 100 macros, 311,296 bytes, 219,136 free, 91,904 recyclable). Both held no macros, so everything
-about a single macro (size, header, steps, create, delete) is still prior art. Two independent open
+2.01, wired: 100 macros, 311,296 bytes, 219,136 free, 91,904 recyclable). Both held no
+macros at first. Two independent open
 projects worked the format out and agree on it, both on a Basilisk V3:
 [secbird](https://github.com/infinityInfinite/secbird) (MIT OR Apache-2.0) from Synapse's code, and
 [razerqdhid](https://github.com/geezmolycos/razerqdhid) (MIT). uncoil's catalog has only `06/8E`, from
-Synapse's logs. So `macros` is in each device's `unverified` list, and a read-only check of the memory's own
+Synapse's logs. `macros` stays in the BlackWidow's `unverified` list, so there a read-only check of the memory's own
 numbers comes before the first write.
 
 Macros belong to the device, not to a profile. Each has a 16-bit id, a 250-byte header and a list of steps.
@@ -452,7 +455,7 @@ command, image format and chunking never appear in the logs.
 - The layout codes OpenRGB marks unconfirmed (`00/81` and `00/86` answered on uncoil's own devices on
   2026-10-07: firmware 1.03 / 2.01 / 2.00, the keyboard US ANSI and black).
 - Every file in `devices/experimental/` (built from OpenRazer / OpenRGB data).
-- Macros: creating, reading back, playing and deleting one on uncoil's own devices ([Macros](#macros)).
+- Macros: writing and playing one on the BlackWidow, and the parts not yet tried on the Basilisk V3 Pro ([Macros](#macros)).
 - Media-key (`fn` 10), lighting and Windows-shortcut data layouts on the keyboard.
 - The `02/8F` bulk-read paging, and the factory Hypershift defaults for keys Synapse never wrote.
 - OLED setters beyond brightness; OLED image upload.

@@ -8,8 +8,8 @@ features = ["lighting", "hw_effects", "keymap", "profiles", "dpi", "poll_rate", 
 # dpi, poll_rate, power and scroll come from OpenRazer. DPI stages and the poll rate were written and read back
 # on this mouse (2026-10-07); power (its low-battery byte reads 0x4C, unexplained) and scroll (acceleration not
 # yet written) still wait for uncoil's read-only checks (`uncoil check mouse`) like an experimental device's.
-# So does macros: this mouse reports its macro memory (2026-12-27), but no macro has been written to it yet.
-unverified = ["power", "scroll", "macros"]
+# macros: one was saved, read back, played by a button and deleted on this mouse (2027-01-01).
+unverified = ["power", "scroll"]
 
 [[usb]]
 product_id = 0x00AA

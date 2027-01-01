@@ -57,8 +57,9 @@ to change something and closed again (or kept in the tray / menu bar, if you lik
   memory, so they keep working without uncoil. Every such write needs an explicit confirmation (`--write` on
   the command line) and is logged; settings that can be read back are, and the result says so.
 - **Macros,** stored in the keyboard or mouse: key presses, mouse clicks, the wheel and pauses, typed or
-  recorded in the app, and played by any key you give them to. Not confirmed on real hardware yet, so uncoil
-  first checks that the device's macro memory reads sensibly.
+  recorded in the app, and played by any key you give them to. A simple macro is confirmed on the
+  Basilisk V3 Pro. The BlackWidow V4 Pro 75% isn't confirmed yet, so uncoil first checks that its macro memory
+  reads sensibly.
 - **Mouse settings:** DPI, DPI stages, polling rate, battery level, sleep timer and low-battery warning on
   mice whose device file lists them, using OpenRazer's shared mouse commands. DPI, stages and the poll rate
   are confirmed on the Basilisk V3 Pro (2026-10-07); the battery and sleep settings are not yet, so uncoil

@@ -487,9 +487,16 @@ mod tests {
         let mut dev = FakeDevice::for_def(&mouse());
         let e = go::<Written>(&mut dev, "macro.create", json!({"name": "x", "steps": "tap A"})).unwrap_err();
         assert!(e.to_string().contains("write=true"), "{e}");
+        assert!(dev.setters().is_empty());
+        // not yet confirmed on the BlackWidow, so its memory has to read sensibly first
+        let keyboard =
+            uncoil_core::device::builtin().into_iter().find(|d| d.id == "razer-blackwidow-v4-pro-75").unwrap();
+        let mut dev = FakeDevice::for_def(&keyboard);
         dev.macros().max_id = 0;
-        let e = go::<Written>(&mut dev, "macro.create", json!({"name": "x", "steps": "tap A", "write": true}));
-        let e = e.unwrap_err();
+        let args = json!({"name": "x", "steps": "tap A", "write": true}).to_string();
+        let c = Command::from_parts("macro.create", Some(&args)).unwrap();
+        let j = Journal { path: None };
+        let e = exec::run(&mut dev, &keyboard, 0x1F, &c, &j, &mut Checks::new(&keyboard)).err().unwrap();
         assert_eq!(e.downcast_ref::<ipc::CodedError>().unwrap().code, ipc::codes::CHECK_FAILED, "{e}");
         assert!(dev.setters().is_empty());
     }

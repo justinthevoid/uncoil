@@ -419,7 +419,7 @@ mod tests {
         assert!(!all.iter().find(|c| c.id == "razer-goliathus-chroma-extended").unwrap().connected);
         // the Basilisk's unverified features and the experimental mouse start untested
         let b: Capabilities = c.handle(req("capabilities", Some("basilisk"), Value::Null)).into_result().unwrap();
-        assert_eq!(b.unverified, vec![Feature::Power, Feature::Scroll, Feature::Macros]);
+        assert_eq!(b.unverified, vec![Feature::Power, Feature::Scroll]);
         assert!(!b.scroll_v2_mode);
         let naga: Capabilities =
             c.handle(req("capabilities", Some("razer-naga-v3-pro"), Value::Null)).into_result().unwrap();
