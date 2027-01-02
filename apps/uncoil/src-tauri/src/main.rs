@@ -231,7 +231,7 @@ impl DaemonFailure {
 
 /// The control pipe / socket: `UNCOIL_PIPE` points the app at another daemon, e.g. `uncoild --fake` while developing.
 pub fn pipe_name() -> String {
-    std::env::var("UNCOIL_PIPE").unwrap_or_else(|_| ipc::default_pipe_name())
+    std::env::var("UNCOIL_PIPE").ok().filter(|s| !s.trim().is_empty()).unwrap_or_else(ipc::default_pipe_name)
 }
 
 /// Forward one typed command to uncoild's control pipe (the same surface the `uncoil` CLI uses).

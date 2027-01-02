@@ -29,7 +29,8 @@ param(
     [string]$User = "$env:USERDOMAIN\$env:USERNAME",
     [switch]$OpenRgb,
     [switch]$Elevated,
-    [switch]$KeepOptions
+    [switch]$KeepOptions,
+    [string]$ExpectedHash = ''
 )
 $ErrorActionPreference = 'Stop'
 
@@ -39,19 +40,37 @@ $programData = [Environment]::GetFolderPath('CommonApplicationData')
 $bin = Join-Path $programFiles 'uncoil'
 $log = Join-Path $bin 'install.log'
 
+function Quote-Arg([string]$Value) {
+    '"' + (($Value -replace '(\\*)"', '$1$1\"') -replace '(\\+)$', '$1$1') + '"'
+}
+
 $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 if (-not $isAdmin) {
     # Installs before 0.1.0 kept the binary in your profile; it is no longer used.
     $old = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'uncoil\bin\uncoild.exe'
     if (Test-Path -LiteralPath $old) { Write-Host "An old copy from before 0.1.0 is at $old; it is no longer used, so you can delete it." }
+    $ps = Join-Path ([Environment]::SystemDirectory) 'WindowsPowerShell\v1.0\powershell.exe'
     $src = (Resolve-Path -LiteralPath $Exe).Path
-    $argList = "-NoProfile -ExecutionPolicy Bypass -File `"$PSCommandPath`" -Exe `"$src`" -User `"$User`""
-    if ($OpenRgb) { $argList += ' -OpenRgb' }
-    if ($Elevated) { $argList += ' -Elevated' }
-    if ($KeepOptions) { $argList += ' -KeepOptions' }
+    $expected = (Get-FileHash -LiteralPath $src -Algorithm SHA256).Hash
+    $argParts = @(
+        '-NoProfile',
+        '-ExecutionPolicy', 'Bypass',
+        '-File', (Quote-Arg $PSCommandPath),
+        '-Exe', (Quote-Arg $src),
+        '-ExpectedHash', (Quote-Arg $expected)
+    )
+    if ($User -ne '') {
+        $argParts += (Quote-Arg "-User:$User")
+    } else {
+        $argParts += @('-User', '""')
+    }
+    if ($OpenRgb) { $argParts += '-OpenRgb' }
+    if ($Elevated) { $argParts += '-Elevated' }
+    if ($KeepOptions) { $argParts += '-KeepOptions' }
+    $argList = $argParts -join ' '
     $asked = Get-Date
     try {
-        $p = Start-Process powershell.exe -Verb RunAs -Wait -PassThru -WindowStyle Hidden -ArgumentList $argList
+        $p = Start-Process $ps -Verb RunAs -Wait -PassThru -WindowStyle Hidden -ArgumentList $argList
     } catch {
         # declining the prompt is error 1223 (ERROR_CANCELLED), however PowerShell wraps it
         $e = $_.Exception
@@ -147,7 +166,11 @@ try {
     if ($running) { throw "uncoild is still running from $dst; stop it and run this again" }
 
     # copy, then check the copy is byte for byte what was asked for
+    Assert-NoReparse $Exe
     $want = (Get-FileHash -LiteralPath $Exe -Algorithm SHA256).Hash
+    if ($ExpectedHash -ne '' -and $want -ne $ExpectedHash) {
+        throw "the source binary's SHA-256 changed before install ($want, expected $ExpectedHash); not installed"
+    }
     Copy-Item -LiteralPath $Exe -Destination $dst -Force
     $got = (Get-FileHash -LiteralPath $dst -Algorithm SHA256).Hash
     if ($got -ne $want) {

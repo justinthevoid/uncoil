@@ -527,7 +527,11 @@ fn main() {
 }
 
 fn connect(o: &Opts) -> Result<Client> {
-    let name = o.pipe.clone().or_else(|| std::env::var("UNCOIL_PIPE").ok()).unwrap_or_else(ipc::default_pipe_name);
+    let name = o
+        .pipe
+        .clone()
+        .or_else(|| std::env::var("UNCOIL_PIPE").ok().filter(|s| !s.trim().is_empty()))
+        .unwrap_or_else(ipc::default_pipe_name);
     Client::connect_to(&name)
 }
 

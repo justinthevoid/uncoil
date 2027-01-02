@@ -52,21 +52,29 @@ Var UncoilResult
   !searchreplace UNCOIL_ENGINE "${MAINBINARYSRCPATH}" "${MAINBINARYNAME}.exe" "uncoild.exe"
   !searchreplace UNCOIL_CLI "${MAINBINARYSRCPATH}" "${MAINBINARYNAME}.exe" "uncoil.exe"
   File "/oname=$INSTDIR\uncoil.exe" "${UNCOIL_CLI}"
-  InitPluginsDir
-  File "/oname=$PLUGINSDIR\uncoild.exe" "${UNCOIL_ENGINE}"
-  File "/oname=$PLUGINSDIR\install-task.ps1" "${UNCOIL_SCRIPTS}\install-task.ps1"
+  CreateDirectory "$PROGRAMFILES64\uncoil"
+  CreateDirectory "$PROGRAMFILES64\uncoil\_setup"
+  File "/oname=$PROGRAMFILES64\uncoil\_setup\uncoild.exe" "${UNCOIL_ENGINE}"
+  File "/oname=$PROGRAMFILES64\uncoil\_setup\install-task.ps1" "${UNCOIL_SCRIPTS}\install-task.ps1"
 
   ; The engine runs as whoever is signed in here, who isn't always the administrator who answered the prompt.
   !insertmacro UncoilSessionInfo 5 $UncoilUser
   !insertmacro UncoilSessionInfo 7 $UncoilDomain
   StrCpy $UncoilArgs "-KeepOptions"
   ${If} $UncoilUser != ""
-    StrCpy $UncoilArgs '$UncoilArgs -User "$UncoilDomain\$UncoilUser"'
+    ${If} $UncoilDomain != ""
+      StrCpy $UncoilArgs '$UncoilArgs -User "$UncoilDomain\$UncoilUser"'
+    ${Else}
+      StrCpy $UncoilArgs '$UncoilArgs -User "$UncoilUser"'
+    ${EndIf}
   ${EndIf}
 
   DetailPrint "Setting up the lighting engine..."
-  nsExec::ExecToLog '${UNCOIL_POWERSHELL} -File "$PLUGINSDIR\install-task.ps1" $UncoilArgs'
+  nsExec::ExecToLog '${UNCOIL_POWERSHELL} -File "$PROGRAMFILES64\uncoil\_setup\install-task.ps1" $UncoilArgs'
   Pop $UncoilResult
+  Delete "$PROGRAMFILES64\uncoil\_setup\uncoild.exe"
+  Delete "$PROGRAMFILES64\uncoil\_setup\install-task.ps1"
+  RMDir "$PROGRAMFILES64\uncoil\_setup"
   ${If} $UncoilResult != "0"
     DetailPrint "The lighting engine was not set up (result $UncoilResult)."
     SetErrorLevel 3
@@ -77,11 +85,16 @@ Var UncoilResult
 !macro NSIS_HOOK_PREUNINSTALL
   ; an update puts the files straight back, so it keeps the logon tasks
   ${If} $UpdateMode <> 1
-    InitPluginsDir
-    File "/oname=$PLUGINSDIR\uninstall-task.ps1" "${UNCOIL_SCRIPTS}\uninstall-task.ps1"
+    CreateDirectory "$PROGRAMFILES64\uncoil"
+    CreateDirectory "$PROGRAMFILES64\uncoil\_setup"
+    File "/oname=$PROGRAMFILES64\uncoil\_setup\uninstall-task.ps1" "${UNCOIL_SCRIPTS}\uninstall-task.ps1"
     DetailPrint "Removing the lighting engine..."
-    nsExec::ExecToLog '${UNCOIL_POWERSHELL} -File "$PLUGINSDIR\uninstall-task.ps1"'
+    nsExec::ExecToLog '${UNCOIL_POWERSHELL} -File "$PROGRAMFILES64\uncoil\_setup\uninstall-task.ps1"'
     Pop $UncoilResult
+    Delete "$PROGRAMFILES64\uncoil\_setup\uninstall-task.ps1"
+    RMDir "$PROGRAMFILES64\uncoil\_setup"
+    RMDir "$PROGRAMFILES64\uncoil"
+    ClearErrors
     ${If} $UncoilResult != "0"
       DetailPrint "The lighting engine was not fully removed (result $UncoilResult)."
       MessageBox MB_ICONEXCLAMATION "The lighting engine could not be fully removed. Look for uncoild.exe in $PROGRAMFILES64\uncoil and for the uncoil tasks in Task Scheduler." /SD IDOK

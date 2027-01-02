@@ -6,12 +6,18 @@
 # Usage:  powershell -ExecutionPolicy Bypass -File scripts\uninstall-task.ps1   (asks for elevation)
 $ErrorActionPreference = 'Stop'
 
+function Quote-Arg([string]$Value) {
+    '"' + (($Value -replace '(\\*)"', '$1$1\"') -replace '(\\+)$', '$1$1') + '"'
+}
+
 $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 if (-not $isAdmin) {
     $old = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'uncoil\bin\uncoild.exe'
     if (Test-Path -LiteralPath $old) { Write-Host "An old copy from before 0.1.0 is at $old; delete it yourself." }
+    $ps = Join-Path ([Environment]::SystemDirectory) 'WindowsPowerShell\v1.0\powershell.exe'
+    $argList = (@('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', (Quote-Arg $PSCommandPath)) -join ' ')
     try {
-        $p = Start-Process powershell.exe -Verb RunAs -Wait -PassThru -WindowStyle Hidden -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File `"$PSCommandPath`""
+        $p = Start-Process $ps -Verb RunAs -Wait -PassThru -WindowStyle Hidden -ArgumentList $argList
     } catch {
         # declining the prompt is error 1223 (ERROR_CANCELLED), however PowerShell wraps it
         $e = $_.Exception

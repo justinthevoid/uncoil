@@ -928,6 +928,27 @@ pub fn resolve_device<'a>(query: &str, devices: &[(&'a str, &str, Kind)]) -> Res
 
 // ---- client (for the CLI and the GUI) -----------------------------------------------------------
 
+/// Validate a Windows named-pipe path so clients can only open local pipes under `\\.\pipe\`
+/// and cannot be coerced into opening UNC/SMB paths (`\\attacker\pipe\...`) or traversing out.
+pub fn validate_windows_pipe_path(path: &str) -> Result<()> {
+    let Some(rest) = path.strip_prefix(r"\\.\pipe\") else {
+        bail!("invalid Windows pipe path {path:?}: must start with `\\\\.\\pipe\\`");
+    };
+    if rest.is_empty() || rest.trim().is_empty() {
+        bail!("invalid Windows pipe path {path:?}: pipe name is empty");
+    }
+    if rest.contains("..") {
+        bail!("invalid Windows pipe path {path:?}: `..` is not allowed");
+    }
+    if rest.contains('/') {
+        bail!("invalid Windows pipe path {path:?}: `/` is not allowed");
+    }
+    if rest.chars().any(|c| c == '\0' || c.is_control()) {
+        bail!("invalid Windows pipe path {path:?}: control characters are not allowed");
+    }
+    Ok(())
+}
+
 /// Blocking client for the daemon's control channel. One connection, any number of requests.
 pub struct Client {
     #[cfg(windows)]
@@ -952,6 +973,7 @@ impl Client {
     pub fn connect_to(path: &str) -> Result<Client> {
         #[cfg(windows)]
         {
+            validate_windows_pipe_path(path)?;
             let mut last = None;
             for _ in 0..50 {
                 let mut open = std::fs::OpenOptions::new();
@@ -1053,57 +1075,216 @@ impl Client {
 mod server_check {
     use anyhow::{bail, Result};
     use std::os::windows::io::AsRawHandle;
-    use windows_sys::Win32::Foundation::{CloseHandle, GetLastError, HANDLE};
-    use windows_sys::Win32::Security::{GetLengthSid, GetTokenInformation, TokenUser, TOKEN_QUERY, TOKEN_USER};
+    use std::ptr::null_mut;
+    use windows_sys::Win32::Foundation::{
+        CloseHandle, GetLastError, LocalFree, ERROR_ACCESS_DENIED, ERROR_SUCCESS, HANDLE,
+    };
+    use windows_sys::Win32::Security::Authorization::{GetSecurityInfo, SE_KERNEL_OBJECT};
+    use windows_sys::Win32::Security::{
+        AclSizeInformation, CreateWellKnownSid, EqualSid, GetAce, GetAclInformation, GetLengthSid, GetTokenInformation,
+        TokenUser, WinBuiltinAdministratorsSid, WinLocalSystemSid, ACCESS_ALLOWED_ACE, ACE_HEADER, ACL,
+        ACL_SIZE_INFORMATION, DACL_SECURITY_INFORMATION, OWNER_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID,
+        SECURITY_MAX_SID_SIZE, TOKEN_QUERY, TOKEN_USER, WELL_KNOWN_SID_TYPE,
+    };
     use windows_sys::Win32::System::Pipes::GetNamedPipeServerProcessId;
+    use windows_sys::Win32::System::SystemServices::ACCESS_ALLOWED_ACE_TYPE;
     use windows_sys::Win32::System::Threading::{
         GetCurrentProcess, OpenProcess, OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION,
     };
 
+    enum PidCheckError {
+        AccessDenied(String),
+        Other(anyhow::Error),
+    }
+
+    impl PidCheckError {
+        fn into_anyhow(self) -> anyhow::Error {
+            match self {
+                Self::AccessDenied(msg) => anyhow::anyhow!(msg),
+                Self::Other(e) => e,
+            }
+        }
+    }
+
+    struct LocalMem(PSECURITY_DESCRIPTOR);
+
+    impl Drop for LocalMem {
+        fn drop(&mut self) {
+            if !self.0.is_null() {
+                unsafe { LocalFree(self.0) };
+            }
+        }
+    }
+
     /// The token user SID of `process`, as bytes.
-    fn user_sid(process: HANDLE) -> Result<Vec<u8>> {
+    fn user_sid(process: HANDLE) -> std::result::Result<Vec<u8>, PidCheckError> {
         unsafe {
-            let mut token: HANDLE = std::ptr::null_mut();
+            let mut token: HANDLE = null_mut();
             if OpenProcessToken(process, TOKEN_QUERY, &mut token) == 0 {
-                bail!("cannot read the process's token ({})", GetLastError());
+                let err = GetLastError();
+                let msg = format!("cannot read the process's token ({err})");
+                return Err(if err == ERROR_ACCESS_DENIED {
+                    PidCheckError::AccessDenied(msg)
+                } else {
+                    PidCheckError::Other(anyhow::anyhow!(msg))
+                });
             }
             let mut len = 0u32;
-            GetTokenInformation(token, TokenUser, std::ptr::null_mut(), 0, &mut len);
+            GetTokenInformation(token, TokenUser, null_mut(), 0, &mut len);
             let mut buf = vec![0u64; (len as usize).div_ceil(8).max(1)];
             let ok = GetTokenInformation(token, TokenUser, buf.as_mut_ptr().cast(), len, &mut len);
             CloseHandle(token);
             if ok == 0 {
-                bail!("cannot read the token's user ({})", GetLastError());
+                return Err(PidCheckError::Other(anyhow::anyhow!("cannot read the token's user ({})", GetLastError())));
             }
             let sid = (*(buf.as_ptr() as *const TOKEN_USER)).User.Sid;
             Ok(std::slice::from_raw_parts(sid as *const u8, GetLengthSid(sid) as usize).to_vec())
         }
     }
 
-    /// `Ok` when process `pid` runs as the same user as this process.
-    pub fn pid_is_same_user(pid: u32) -> Result<()> {
-        let mine = user_sid(unsafe { GetCurrentProcess() })?;
+    fn pid_matches_user(pid: u32, mine: &[u8]) -> std::result::Result<(), PidCheckError> {
         let theirs = unsafe {
             let p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
             if p.is_null() {
-                bail!("cannot open the serving process {pid} ({})", GetLastError());
+                let err = GetLastError();
+                let msg = format!("cannot open the serving process {pid} ({err})");
+                return Err(if err == ERROR_ACCESS_DENIED {
+                    PidCheckError::AccessDenied(msg)
+                } else {
+                    PidCheckError::Other(anyhow::anyhow!(msg))
+                });
             }
             let sid = user_sid(p);
             CloseHandle(p);
             sid?
         };
         if theirs != mine {
-            bail!("the serving process {pid} runs as another user");
+            return Err(PidCheckError::Other(anyhow::anyhow!("the serving process {pid} runs as another user")));
+        }
+        Ok(())
+    }
+
+    /// `Ok` when process `pid` runs as the same user as this process.
+    #[cfg(test)]
+    pub fn pid_is_same_user(pid: u32) -> Result<()> {
+        let mine = user_sid(unsafe { GetCurrentProcess() }).map_err(PidCheckError::into_anyhow)?;
+        pid_matches_user(pid, &mine).map_err(PidCheckError::into_anyhow)
+    }
+
+    fn aligned_sid_buf(bytes: &[u8]) -> Vec<u64> {
+        let mut buf = vec![0u64; bytes.len().div_ceil(8).max(1)];
+        if !bytes.is_empty() {
+            unsafe { std::ptr::copy_nonoverlapping(bytes.as_ptr(), buf.as_mut_ptr().cast::<u8>(), bytes.len()) };
+        }
+        buf
+    }
+
+    fn well_known_sid(kind: WELL_KNOWN_SID_TYPE) -> Result<Vec<u64>> {
+        let mut size = SECURITY_MAX_SID_SIZE;
+        let mut buf = vec![0u64; (size as usize).div_ceil(8)];
+        if unsafe { CreateWellKnownSid(kind, null_mut(), buf.as_mut_ptr().cast(), &mut size) } == 0 {
+            bail!("cannot build well-known SID {kind} ({})", unsafe { GetLastError() });
+        }
+        Ok(buf)
+    }
+
+    /// Fallback when a Medium-IL client gets `ERROR_ACCESS_DENIED` opening a High-IL `-Elevated`
+    /// daemon's process or token. Verify the pipe object's security descriptor matches what
+    /// `apps/uncoild/src/pipe.rs` creates (`D:P(A;;GA;;;<user>)S:(ML;;NWNR;;;ME)`): owned by the
+    /// caller or Administrators, with a non-empty DACL containing only `ACCESS_ALLOWED_ACE_TYPE`
+    /// entries for the caller, Administrators, or SYSTEM, and at least one entry allowing the caller.
+    fn pipe_security_matches_user(handle: HANDLE, mine: &[u8]) -> Result<()> {
+        let mut mine_buf = aligned_sid_buf(mine);
+        let mut admins_buf = well_known_sid(WinBuiltinAdministratorsSid)?;
+        let mut system_buf = well_known_sid(WinLocalSystemSid)?;
+        let mine_sid: PSID = mine_buf.as_mut_ptr().cast();
+        let admins_sid: PSID = admins_buf.as_mut_ptr().cast();
+        let system_sid: PSID = system_buf.as_mut_ptr().cast();
+
+        let mut owner: PSID = null_mut();
+        let mut dacl: *mut ACL = null_mut();
+        let mut sd: PSECURITY_DESCRIPTOR = null_mut();
+        let err = unsafe {
+            GetSecurityInfo(
+                handle,
+                SE_KERNEL_OBJECT,
+                OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
+                &mut owner,
+                null_mut(),
+                &mut dacl,
+                null_mut(),
+                &mut sd,
+            )
+        };
+        let _sd_guard = LocalMem(sd);
+        if err != ERROR_SUCCESS {
+            bail!("cannot read the pipe's security descriptor ({err})");
+        }
+        if owner.is_null() || unsafe { EqualSid(owner, mine_sid) == 0 && EqualSid(owner, admins_sid) == 0 } {
+            bail!("the pipe is not owned by you or Administrators");
+        }
+        if dacl.is_null() {
+            bail!("the pipe has no access list");
+        }
+        let mut acl_info = ACL_SIZE_INFORMATION::default();
+        if unsafe {
+            GetAclInformation(
+                dacl,
+                std::ptr::from_mut(&mut acl_info).cast(),
+                std::mem::size_of::<ACL_SIZE_INFORMATION>() as u32,
+                AclSizeInformation,
+            )
+        } == 0
+        {
+            bail!("cannot read the pipe's access list ({})", unsafe { GetLastError() });
+        }
+        if acl_info.AceCount == 0 {
+            bail!("the pipe's access list is empty");
+        }
+        let mut allows_mine = false;
+        for i in 0..acl_info.AceCount {
+            let mut ace: *mut core::ffi::c_void = null_mut();
+            if unsafe { GetAce(dacl, i, &mut ace) } == 0 || ace.is_null() {
+                bail!("cannot read access entry {i} on the pipe ({})", unsafe { GetLastError() });
+            }
+            let header = unsafe { &*ace.cast::<ACE_HEADER>() };
+            if header.AceType != ACCESS_ALLOWED_ACE_TYPE as u8 {
+                bail!("the pipe has an unexpected access entry type ({})", header.AceType);
+            }
+            if usize::from(header.AceSize) < std::mem::size_of::<ACCESS_ALLOWED_ACE>() {
+                bail!("the pipe has a truncated access entry ({})", header.AceSize);
+            }
+            let allowed = unsafe { &*ace.cast::<ACCESS_ALLOWED_ACE>() };
+            let sid: PSID = std::ptr::addr_of!(allowed.SidStart).cast_mut().cast();
+            let is_mine = unsafe { EqualSid(sid, mine_sid) } != 0;
+            let is_admin = unsafe { EqualSid(sid, admins_sid) } != 0;
+            let is_system = unsafe { EqualSid(sid, system_sid) } != 0;
+            if !is_mine && !is_admin && !is_system {
+                bail!("the pipe allows access to an unexpected account");
+            }
+            allows_mine |= is_mine;
+        }
+        if !allows_mine {
+            bail!("the pipe's access list does not grant access to you");
         }
         Ok(())
     }
 
     pub fn same_user(pipe: &std::fs::File) -> Result<()> {
+        let handle = pipe.as_raw_handle() as HANDLE;
         let mut pid = 0u32;
-        if unsafe { GetNamedPipeServerProcessId(pipe.as_raw_handle() as HANDLE, &mut pid) } == 0 {
+        if unsafe { GetNamedPipeServerProcessId(handle, &mut pid) } == 0 {
             bail!("cannot tell which process serves it ({})", unsafe { GetLastError() });
         }
-        pid_is_same_user(pid)
+        let mine = user_sid(unsafe { GetCurrentProcess() }).map_err(PidCheckError::into_anyhow)?;
+        match pid_matches_user(pid, &mine) {
+            Ok(()) => Ok(()),
+            // A Medium-IL client cannot open the process or token of a High-IL `-Elevated` daemon;
+            // fall back to checking the pipe's own security descriptor instead of rejecting it.
+            Err(PidCheckError::AccessDenied(why)) => pipe_security_matches_user(handle, &mine)
+                .map_err(|e| anyhow::anyhow!("{why}; pipe security check also failed: {e}")),
+            Err(PidCheckError::Other(e)) => Err(e),
+        }
     }
 
     #[cfg(test)]
@@ -1483,5 +1664,33 @@ mod tests {
         let fallback = unix_socket_path(Path::new(&long_dir), 1000);
         assert_eq!(fallback, "/tmp/uncoil-1000/uncoil.sock");
         assert!(fallback.len() < 104);
+    }
+
+    #[test]
+    fn validate_windows_pipe_path_accepts_local_pipes() {
+        assert!(validate_windows_pipe_path(r"\\.\pipe\uncoil").is_ok());
+        assert!(validate_windows_pipe_path(r"\\.\pipe\uncoil-fake").is_ok());
+        assert!(validate_windows_pipe_path(r"\\.\pipe\uncoil-test-123").is_ok());
+    }
+
+    #[test]
+    fn validate_windows_pipe_path_rejects_unsafe_paths() {
+        let bad = [
+            r"\\attacker\pipe\uncoil",
+            r"\\?\UNC\attacker\share\pipe",
+            r"\\.\pipe\",
+            r"\\.\pipe\   ",
+            r"\\.\pipe\..\foo",
+            r"\\.\pipe\foo\..",
+            "",
+            "   ",
+            r"\\.\pipe\uncoil/foo",
+            "\\\\.\\pipe\\uncoil\0",
+            "\\\\.\\pipe\\uncoil\n",
+            "\\\\.\\pipe\\uncoil\x1f",
+        ];
+        for path in bad {
+            assert!(validate_windows_pipe_path(path).is_err(), "expected rejection for {path:?}");
+        }
     }
 }

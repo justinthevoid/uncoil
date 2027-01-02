@@ -145,6 +145,22 @@ may change config and device-file formats; such changes are called out under **C
   is logged once instead of every 5 seconds, and a damaged byte no longer stops the log from being trimmed.
 - **Control pipe:** a connection that could not get a thread no longer uses up one of the 8 client slots.
 
+### Security
+
+- **Windows installer and task script hardening.** The NSIS installer now stages `uncoild.exe`,
+  `install-task.ps1` and `uninstall-task.ps1` under `$PROGRAMFILES64\uncoil\_setup` instead of
+  `$PLUGINSDIR` (`%TEMP%`), removes `_setup` afterwards (and removes an empty `$PROGRAMFILES64\uncoil` on
+  uninstall), and omits the domain separator when the session domain is empty. `install-task.ps1` and
+  `uninstall-task.ps1` now resolve `powershell.exe` from `SystemDirectory`, escape elevated `Start-Process`
+  arguments (using `-User:$User` so leading dashes cannot inject flags), check `Assert-NoReparse` on the
+  source binary, and pin the source binary's SHA-256 across UAC elevation via `-ExpectedHash`. Found in
+  review.
+- **Windows control pipe client checks.** `Client::connect_to` now validates that Windows pipe paths stay
+  under `\\.\pipe\` without `..`, `/`, NUL or control characters (covered by unit tests), and the CLI and
+  desktop app treat empty or whitespace-only `UNCOIL_PIPE` as unset. When a Medium-IL client gets
+  `ERROR_ACCESS_DENIED` opening a High-IL `-Elevated` daemon's process or token, it now verifies the pipe
+  object's own owner and DACL instead of failing. Found in review.
+
 ### Changed
 
 - **A tidier app.** Device names in the top bar are no longer cut short with four devices connected: on
