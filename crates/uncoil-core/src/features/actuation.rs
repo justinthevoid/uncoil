@@ -77,7 +77,7 @@ pub struct ActuationDef {
 }
 
 pub fn tenths_to_raw(tenths: u8) -> u16 {
-    u16::from(tenths) * RAW_PER_TENTH
+    u16::from(tenths.min(MAX_PROTOCOL_TENTHS)) * RAW_PER_TENTH
 }
 
 pub fn raw_to_tenths(raw: u16) -> u8 {
@@ -162,14 +162,22 @@ pub fn get_v3(tid: u8, profile: u8, keys: &[u8]) -> Result<Report> {
 }
 
 fn encode_entries(profile: u8, entries: &[KeyThreshold]) -> Result<Vec<u8>> {
+    if profile == 0 {
+        bail!("actuation write requires a non-zero onboard profile (profile 0 is RAM)");
+    }
     if entries.is_empty() || entries.len() > MAX_BATCH {
         bail!("actuation write batch must contain 1..={MAX_BATCH} keys, got {}", entries.len());
     }
+    let mut seen = [false; 256];
     let mut args = Vec::with_capacity(2 + 5 * entries.len());
     args.push(MODE_ACTUATION);
     args.push(profile);
     for e in entries {
         validate_key_id(e.key)?;
+        if seen[e.key as usize] {
+            bail!("actuation write batch contains duplicate key id {}", e.key);
+        }
+        seen[e.key as usize] = true;
         if e.threshold.release_raw == 0 || e.threshold.release_raw >= e.threshold.press_raw {
             bail!(
                 "invalid actuation threshold for key {}: release {} must be above 0 and below press {}",
@@ -285,6 +293,10 @@ mod tests {
         assert!(get_v3(0x1F, 3, &[0]).is_err());
         assert!(get_v3(0x1F, 3, &[0xFF]).is_err());
         assert!(get_v3(0x1F, 3, &[]).is_err());
+
+        let one = KeyThreshold { key: 75, threshold: ActuationThreshold { release_raw: 18018, press_raw: 19656 } };
+        assert!(set_v3(0x1F, 0, &[one]).is_err(), "profile 0 is RAM");
+        assert!(set_v3(0x1F, 3, &[one, one]).is_err(), "duplicate key id");
     }
 
     #[test]
@@ -373,6 +385,8 @@ mod tests {
         assert_eq!(tenths_to_raw(12), 19656);
         assert_eq!(tenths_to_raw(28), 45864);
         assert_eq!(tenths_to_raw(40), 65520);
+        assert_eq!(tenths_to_raw(41), 65520);
+        assert_eq!(tenths_to_raw(255), 65520);
         assert_eq!(parse_mm("2").unwrap(), 20);
         assert_eq!(parse_mm("0.1mm").unwrap(), 1);
         assert_eq!(parse_mm(" 1.5 MM ").unwrap(), 15);

@@ -13,7 +13,7 @@
 //! Whether the firmware itself performs the other modes in normal mode is **not verified**.
 
 use crate::proto::{Reply, Report};
-use anyhow::{anyhow, Result};
+use anyhow::{anyhow, bail, Result};
 use serde::{Deserialize, Serialize};
 
 pub const CLASS: u8 = 0x17;
@@ -138,15 +138,21 @@ pub struct DialState {
     pub enabled_functions: u8,
 }
 
-pub fn parse_state(reply: &Reply) -> DialState {
-    let a = &reply.raw;
-    DialState {
+pub fn parse_state(reply: &Reply, expected_profile: u8) -> Result<DialState> {
+    let a = reply.args();
+    if a.len() < 4 {
+        bail!("dial reply declared {} bytes, expected at least 4", a.len());
+    }
+    if a[0] != expected_profile {
+        bail!("dial reply is for profile {}, expected profile {expected_profile}", a[0]);
+    }
+    Ok(DialState {
         profile: a[0],
         mode_id: a[1],
         mode: DialMode::from_id(a[1]),
         display_order: a[2],
         enabled_functions: a[3],
-    }
+    })
 }
 
 #[cfg(test)]
@@ -191,9 +197,18 @@ mod tests {
         let mut raw = [0u8; MAX_ARGS];
         raw[..4].copy_from_slice(&[1, 0, 0, 0]);
         let r = Reply { status: Status::Ok, transaction_id: 0x1F, size: 4, class: CLASS, id: GET_ACTIVE_MODE, raw };
-        let s = parse_state(&r);
+        let s = parse_state(&r, 1).unwrap();
         assert_eq!(s.mode, Some(DialMode::Volume));
         assert_eq!(s.profile, 1);
         assert!(get_active_mode(0x1F, 1).is_read_only());
+
+        // Short replies and mismatched profile echo are rejected.
+        for size in [0u8, 3u8] {
+            let short = Reply { size, ..r.clone() };
+            assert!(parse_state(&short, 1).is_err());
+        }
+        let mut wrong_profile = r;
+        wrong_profile.raw[0] = 2;
+        assert!(parse_state(&wrong_profile, 1).is_err());
     }
 }

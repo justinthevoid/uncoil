@@ -346,6 +346,7 @@ export interface Capabilities {
 	features: Feature[];
 	hw_effects: string[];
 	scroll_v2_mode?: boolean;
+	dpi_stored?: boolean;
 	keymap_layers: Layer[];
 	keys: KeyInfo[];
 	dial_modes: string[];

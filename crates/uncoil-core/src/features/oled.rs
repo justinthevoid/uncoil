@@ -10,6 +10,7 @@
 //! Image upload (`17/8F` lists 20-byte image GUIDs per slot) is not understood yet.
 
 use crate::proto::{Reply, Report};
+use anyhow::{bail, Result};
 use serde::{Deserialize, Serialize};
 
 pub const CLASS: u8 = 0x17;
@@ -84,29 +85,68 @@ pub fn active_item_name(id: u8) -> String {
     }
 }
 
+/// Parse a `17/83` brightness reply, requiring a declared byte in `0..=100`.
+pub fn parse_brightness(reply: &Reply) -> Result<u8> {
+    let Some(&b) = reply.args().first() else {
+        bail!("OLED brightness reply declared 0 bytes");
+    };
+    if b > 100 {
+        bail!("display brightness reads {b}%");
+    }
+    Ok(b)
+}
+
 impl OledState {
-    /// Fold one getter reply into the state.
-    pub fn apply(&mut self, reply: &Reply) {
-        let a = &reply.raw;
+    /// Fold one getter reply into the state; returns `false` if the reply is too short or unknown.
+    pub fn apply(&mut self, reply: &Reply) -> bool {
+        let a = reply.args();
         match reply.id {
-            0x82 => {
+            0x82 if a.len() >= 2 => {
                 self.home_screen = Some(match a[0] {
                     0 => "ANIMATION".into(),
                     1 => "IMAGE".into(),
                     x => format!("TYPE_{x}"),
                 });
                 self.home_screen_index = Some(a[1]);
+                true
             }
-            0x83 => self.brightness = Some(a[0]),
-            0x84 => self.time_to_home = Some(a[0]),
-            0x85 => self.language = Some(a[0]),
-            0x86 => self.time_to_dim_minutes = Some(a[0]),
-            0x8D => self.active_item = Some(active_item_name(a[0])),
-            0x92 => self.low_battery_warning_percent = Some(a[0]),
-            0x93 => self.low_power_mode = Some(a[0] != 0),
-            0x94 => self.animations_enabled = Some(a[..6].iter().map(|&b| b != 0).collect()),
-            0x96 => self.screensaver = Some([a[0], a[1]]),
-            _ => {}
+            0x83 if !a.is_empty() => {
+                self.brightness = Some(a[0]);
+                true
+            }
+            0x84 if !a.is_empty() => {
+                self.time_to_home = Some(a[0]);
+                true
+            }
+            0x85 if !a.is_empty() => {
+                self.language = Some(a[0]);
+                true
+            }
+            0x86 if !a.is_empty() => {
+                self.time_to_dim_minutes = Some(a[0]);
+                true
+            }
+            0x8D if !a.is_empty() => {
+                self.active_item = Some(active_item_name(a[0]));
+                true
+            }
+            0x92 if !a.is_empty() => {
+                self.low_battery_warning_percent = Some(a[0]);
+                true
+            }
+            0x93 if !a.is_empty() => {
+                self.low_power_mode = Some(a[0] != 0);
+                true
+            }
+            0x94 if a.len() >= 6 => {
+                self.animations_enabled = Some(a[..6].iter().map(|&b| b != 0).collect());
+                true
+            }
+            0x96 if a.len() >= 2 => {
+                self.screensaver = Some([a[0], a[1]]);
+                true
+            }
+            _ => false,
         }
     }
 }
@@ -145,15 +185,15 @@ mod tests {
     #[test]
     fn state_from_logged_and_hardware_replies() {
         let mut s = OledState::default();
-        s.apply(&reply(0x82, &[0, 1, 0, 0, 0, 0, 0])); // {"type":0,"typeEnum":"ANIMATION","data":{"gifIndex":1}}
-        s.apply(&reply(0x83, &[100]));
-        s.apply(&reply(0x84, &[1])); // TIME_5S
-        s.apply(&reply(0x86, &[1])); // "1 minute"
-        s.apply(&reply(0x8D, &[3, 3])); // KEYBOARD_INFO
-        s.apply(&reply(0x92, &[20]));
-        s.apply(&reply(0x93, &[0])); // INACTIVE
-        s.apply(&reply(0x94, &[1, 1, 1, 1, 1, 1]));
-        s.apply(&reply(0x96, &[0, 2])); // {"mode":0,"item":2}
+        assert!(s.apply(&reply(0x82, &[0, 1, 0, 0, 0, 0, 0]))); // {"type":0,"typeEnum":"ANIMATION","data":{"gifIndex":1}}
+        assert!(s.apply(&reply(0x83, &[100])));
+        assert!(s.apply(&reply(0x84, &[1]))); // TIME_5S
+        assert!(s.apply(&reply(0x86, &[1]))); // "1 minute"
+        assert!(s.apply(&reply(0x8D, &[3, 3]))); // KEYBOARD_INFO
+        assert!(s.apply(&reply(0x92, &[20])));
+        assert!(s.apply(&reply(0x93, &[0]))); // INACTIVE
+        assert!(s.apply(&reply(0x94, &[1, 1, 1, 1, 1, 1])));
+        assert!(s.apply(&reply(0x96, &[0, 2]))); // {"mode":0,"item":2}
         assert_eq!(s.home_screen.as_deref(), Some("ANIMATION"));
         assert_eq!(s.home_screen_index, Some(1));
         assert_eq!(s.brightness, Some(100));
@@ -162,5 +202,25 @@ mod tests {
         assert_eq!(s.low_power_mode, Some(false));
         assert_eq!(s.animations_enabled.as_ref().map(|v| v.len()), Some(6));
         assert_eq!(s.screensaver, Some([0, 2]));
+    }
+
+    #[test]
+    fn short_replies_are_ignored_and_brightness_is_checked() {
+        let mut s = OledState::default();
+        assert!(!s.apply(&reply(0x82, &[0])));
+        assert!(!s.apply(&reply(0x83, &[])));
+        assert!(!s.apply(&reply(0x84, &[])));
+        assert!(!s.apply(&reply(0x85, &[])));
+        assert!(!s.apply(&reply(0x86, &[])));
+        assert!(!s.apply(&reply(0x8D, &[])));
+        assert!(!s.apply(&reply(0x92, &[])));
+        assert!(!s.apply(&reply(0x93, &[])));
+        assert!(!s.apply(&reply(0x94, &[1, 1, 1, 1, 1])));
+        assert!(!s.apply(&reply(0x96, &[0])));
+        assert_eq!(s, OledState::default());
+
+        assert_eq!(parse_brightness(&reply(0x83, &[42])).unwrap(), 42);
+        assert!(parse_brightness(&reply(0x83, &[])).is_err());
+        assert!(parse_brightness(&reply(0x83, &[101])).is_err());
     }
 }

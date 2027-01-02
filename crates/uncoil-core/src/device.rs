@@ -699,12 +699,17 @@ impl DeviceDef {
         if let Some(id) = s.strip_prefix('#').and_then(crate::features::parse_u8) {
             return roster.into_iter().find(|k| k.id == id);
         }
-        let n = norm_key_name(s);
-        let n = n.strip_prefix("KEY").filter(|r| !r.is_empty()).unwrap_or(&n).to_string();
-        roster
-            .iter()
-            .find(|k| norm_key_name(&k.name) == n || k.led.as_deref().map(norm_key_name).as_deref() == Some(n.as_str()))
-            .cloned()
+        let exact = norm_key_name(s);
+        let find_norm = |target: &str| {
+            roster
+                .iter()
+                .find(|k| {
+                    norm_key_name(&k.name) == target || k.led.as_deref().map(norm_key_name).as_deref() == Some(target)
+                })
+                .cloned()
+        };
+        find_norm(&exact)
+            .or_else(|| exact.strip_prefix("KEY").filter(|r| !r.is_empty()).and_then(find_norm))
             .or_else(|| crate::features::parse_u8(s).and_then(|id| roster.into_iter().find(|k| k.id == id)))
     }
 
@@ -1268,6 +1273,17 @@ mod tests {
         assert_eq!(d.find_actuation_key("Left Windows").unwrap().id, 127);
         assert_eq!(d.find_actuation_key("#127").unwrap().name, "LEFT_GUI");
         assert_eq!(d.find_actuation_key("a").unwrap().id, 31);
+        assert_eq!(d.find_actuation_key("key_a").unwrap().id, 31);
+
+        let kp_toml = base.replace(
+            "extra_keys = [{ id = 127, name = \"LEFT_GUI\", led = \"Left Windows\" }]",
+            "extra_keys = [{ id = 127, name = \"KEYPAD_1\", led = \"Keypad 1\" }]",
+        );
+        let kp = DeviceDef::from_toml(&kp_toml).unwrap();
+        assert_eq!(kp.find_actuation_key("KEYPAD_1").unwrap().id, 127);
+        assert_eq!(kp.find_actuation_key("KEYPAD1").unwrap().id, 127);
+        assert_eq!(kp.find_actuation_key("Keypad 1").unwrap().id, 127);
+        assert_eq!(kp.find_actuation_key("KEY_KEYPAD_1").unwrap().id, 127);
 
         // Missing section
         assert!(err(&LIT

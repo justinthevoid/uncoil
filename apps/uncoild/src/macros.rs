@@ -116,7 +116,7 @@ fn read_header(t: &mut dyn Transport, tid: u8, id: u16) -> Result<Vec<u8>> {
 fn read_header_to(t: &mut dyn Transport, tid: u8, id: u16, len: usize) -> Result<Vec<u8>> {
     let mut out = vec![];
     for (at, n) in pieces(len) {
-        out.extend(read(t, &mac::get_header(tid, id, at, n), |r| mac::parse_header(r, id, at, n))?);
+        out.extend(read(t, &mac::get_header(tid, id, at, n)?, |r| mac::parse_header(r, id, at, n))?);
     }
     Ok(out)
 }
@@ -124,7 +124,7 @@ fn read_header_to(t: &mut dyn Transport, tid: u8, id: u16, len: usize) -> Result
 fn read_data(t: &mut dyn Transport, tid: u8, id: u16, size: usize) -> Result<Vec<u8>> {
     let mut out = vec![];
     for (at, n) in pieces(size) {
-        out.extend(read(t, &mac::get_data(tid, id, at, n), |r| mac::parse_data(r, id, at, n))?);
+        out.extend(read(t, &mac::get_data(tid, id, at, n)?, |r| mac::parse_data(r, id, at, n))?);
     }
     Ok(out)
 }
@@ -333,9 +333,11 @@ pub fn replace(
 fn put_back(t: &mut dyn Transport, tid: u8, old: &Stored, max: u16) -> Result<()> {
     let known = ids(t, tid, max)?;
     if known.contains(&old.id) {
-        let now = read_macro(t, tid, old.id, &known)?;
-        if now.header == old.header && now.data == old.data {
-            return Ok(());
+        // If reading the replacement fails (e.g. half-written flash), proceed to erase and restore.
+        if let Ok(now) = read_macro(t, tid, old.id, &known) {
+            if now.header == old.header && now.data == old.data {
+                return Ok(());
+            }
         }
         erase(t, tid, old.id, max)?;
     }
@@ -389,6 +391,9 @@ fn keys_playing(t: &mut dyn Transport, def: &DeviceDef, tid: u8, id: u16) -> Res
     let Some(km) = def.keymap.as_ref().filter(|_| def.has(Feature::Keymap)) else { return Ok(vec![]) };
     let profiles =
         if def.has(Feature::Profiles) { profile::parse_ids(&query_read(t, &profile::get_ids(tid))?) } else { vec![1] };
+    if profiles.is_empty() {
+        bail!("profile list (05/81) returned no profiles; refusing to delete macro {id} without checking key mappings");
+    }
     let (mut used, start) = (vec![], Instant::now());
     for &profile in &profiles {
         for &layer in &km.layers {
@@ -614,5 +619,78 @@ mod tests {
         assert_eq!(text.lines().count(), 2, "pending and done");
         assert!(text.lines().all(|l| l.contains(&format!("steps {data}"))), "{text}");
         assert!(log[0].contains("macro 1 \"Copy\" deleted") && !log[0].contains("LCTRL"), "{log:?}");
+    }
+
+    #[test]
+    fn delete_fails_closed_when_profile_list_is_empty() {
+        struct EmptyProfiles(FakeDevice);
+        impl Transport for EmptyProfiles {
+            fn query(&mut self, r: &Report) -> Result<Reply> {
+                if (r.class, r.id) == (profile::CLASS, profile::GET_IDS) {
+                    return Ok(Reply {
+                        status: uncoil_core::proto::Status::Ok,
+                        transaction_id: 0x1F,
+                        size: 1,
+                        class: profile::CLASS,
+                        id: profile::GET_IDS,
+                        raw: [0; uncoil_core::proto::MAX_ARGS],
+                    });
+                }
+                self.0.query(r)
+            }
+
+            fn query_once(&mut self, r: &Report) -> Result<Reply, uncoil_core::proto::QueryOnceError> {
+                self.query(r).map_err(uncoil_core::proto::QueryOnceError::AfterSend)
+            }
+        }
+
+        let def = mouse();
+        let mut dev = EmptyProfiles(FakeDevice::for_def(&def));
+        let c = Command::from_parts("macro.delete", Some(r#"{"id": 1, "write": true}"#)).unwrap();
+        let e = exec::run(&mut dev, &def, 0x1F, &c, &Journal { path: None }, &mut Checks::new(&def)).unwrap_err();
+        assert!(e.to_string().contains("no profiles"), "{e}");
+        assert!(dev.0.setters().is_empty());
+    }
+
+    #[test]
+    fn put_back_erases_and_restores_when_reading_corrupt_replacement_fails() {
+        let mut base = FakeDevice::for_def(&mouse());
+        let old = read_macro(&mut base, 0x1F, 1, &[1]).unwrap();
+        // Replace stored data with something different while GET_DATA fails on read-back.
+        base.macros().stored.get_mut(&1).unwrap().1 = vec![0xFF; old.data.as_ref().unwrap().len()];
+        // After erase succeeds, reading back the restored data needs GET_DATA to work again.
+        struct FailGetDataUntilDelete {
+            inner: FakeDevice,
+            deleted: bool,
+        }
+        impl Transport for FailGetDataUntilDelete {
+            fn query(&mut self, r: &Report) -> Result<Reply> {
+                if !self.deleted && (r.class, r.id) == (mac::CLASS, mac::GET_DATA) {
+                    return Ok(Reply {
+                        status: uncoil_core::proto::Status::Fail,
+                        transaction_id: 0x1F,
+                        size: 0,
+                        class: mac::CLASS,
+                        id: mac::GET_DATA,
+                        raw: [0; uncoil_core::proto::MAX_ARGS],
+                    });
+                }
+                if (r.class, r.id) == (mac::CLASS, mac::DELETE) {
+                    self.deleted = true;
+                }
+                self.inner.query(r)
+            }
+
+            fn query_once(&mut self, r: &Report) -> Result<Reply, uncoil_core::proto::QueryOnceError> {
+                self.query(r).map_err(uncoil_core::proto::QueryOnceError::AfterSend)
+            }
+        }
+
+        let mut t = FailGetDataUntilDelete { inner: base, deleted: false };
+        put_back(&mut t, 0x1F, &old, 100).unwrap();
+        assert!(t.deleted);
+        let restored = read_macro(&mut t.inner, 0x1F, 1, &[1]).unwrap();
+        assert_eq!(restored.header, old.header);
+        assert_eq!(restored.data, old.data);
     }
 }

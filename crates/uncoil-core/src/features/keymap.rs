@@ -588,11 +588,12 @@ impl KeymapDef {
         if let Some(id) = s.strip_prefix('#').and_then(parse_u8) {
             return self.by_id(id);
         }
-        let n = norm(s);
-        let n = n.strip_prefix("KEY").filter(|r| !r.is_empty()).unwrap_or(&n).to_string();
-        self.keys
-            .iter()
-            .find(|k| norm(&k.name) == n || k.led.as_deref().map(norm).as_deref() == Some(n.as_str()))
+        let exact = norm(s);
+        let find_norm = |target: &str| {
+            self.keys.iter().find(|k| norm(&k.name) == target || k.led.as_deref().map(norm).as_deref() == Some(target))
+        };
+        find_norm(&exact)
+            .or_else(|| exact.strip_prefix("KEY").filter(|r| !r.is_empty()).and_then(find_norm))
             .or_else(|| parse_u8(s).and_then(|id| self.by_id(id)))
     }
 
@@ -809,6 +810,13 @@ mod tests {
         assert_eq!(k.find("page up").unwrap().id, 85);
         assert_eq!(k.find("PAGE_UP").unwrap().id, 85);
         assert_eq!(k.find("1").unwrap().id, 2, "a key named 1 wins over id 1 when id 1 is absent");
+        let mut k2 = kb();
+        k2.keys.push(KeyDef { id: 99, name: "KEYPAD_1".into(), led: Some("Keypad 1".into()), default: None });
+        assert_eq!(k2.find("KEYPAD_1").unwrap().id, 99);
+        assert_eq!(k2.find("KEYPAD1").unwrap().id, 99);
+        assert_eq!(k2.find("Keypad 1").unwrap().id, 99);
+        assert_eq!(k2.find("KEY_KEYPAD_1").unwrap().id, 99);
+        assert_eq!(k2.find("KEY_P").unwrap().id, 26);
         assert!(k.find("nope").is_none());
         assert_eq!(k.find("P").unwrap().default_function(), Some(Function::Key { modifiers: 0, usage: 0x13 }));
     }

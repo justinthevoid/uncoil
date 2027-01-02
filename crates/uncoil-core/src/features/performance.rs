@@ -96,7 +96,7 @@ impl DpiStages {
     /// Every stage clamped to `min..=max`; the active stage kept inside the list.
     pub fn clamp(&self, min: u16, max: u16) -> DpiStages {
         let list: Vec<Dpi> = self.list.iter().map(|d| d.clamp(min, max)).collect();
-        let active = self.active.clamp(1, list.len().max(1) as u8);
+        let active = self.active.clamp(1, list.len().clamp(1, u8::MAX as usize) as u8);
         DpiStages { active, list }
     }
 }
@@ -279,6 +279,10 @@ mod tests {
         assert!(!Dpi { x: 99, y: 800 }.within(100, 30000));
         let s = DpiStages { active: 9, list: vec![Dpi { x: 10, y: 10 }, Dpi { x: 800, y: 800 }] }.clamp(100, 30000);
         assert_eq!(s, DpiStages { active: 2, list: vec![Dpi { x: 100, y: 100 }, Dpi { x: 800, y: 800 }] });
+        let many = DpiStages { active: 255, list: vec![Dpi { x: 800, y: 800 }; 256] }.clamp(100, 30000);
+        assert_eq!(many.active, 255);
+        let empty = DpiStages { active: 0, list: vec![] }.clamp(100, 30000);
+        assert_eq!(empty.active, 1);
         assert_eq!(Dpi { x: 800, y: 800 }.to_string(), "800");
         assert_eq!(Dpi { x: 800, y: 600 }.to_string(), "800x600");
     }

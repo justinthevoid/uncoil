@@ -211,9 +211,11 @@ fn parse(argv: &[String]) -> Result<(Opts, Action)> {
     if o.version {
         return Ok((o, Action::Version));
     }
-    let layer = match &o.layer {
-        Some(l) => Layer::parse(l).ok_or_else(|| anyhow!("unknown layer `{l}` (normal or fn)"))?,
-        None => Layer::Normal,
+    let parse_layer = || -> Result<Layer> {
+        match &o.layer {
+            Some(l) => Layer::parse(l).ok_or_else(|| anyhow!("unknown layer `{l}` (normal or fn)")),
+            None => Ok(Layer::Normal),
+        }
     };
     let profile = o.profile.unwrap_or(1);
     let p: Vec<&str> = pos.iter().map(String::as_str).collect();
@@ -231,23 +233,32 @@ fn parse(argv: &[String]) -> Result<(Opts, Action)> {
             rest.first().map(|s| s.to_string()),
             Command::Capabilities(CapabilitiesArgs { probe: o.probe }),
         ),
-        ["keymap", "get", ..] => call(dev(2)?, Command::KeymapGet(KeyArgs { key: need(3, "KEY")?, layer, profile })),
-        ["keymap", "dump", ..] => call(dev(2)?, Command::KeymapDump(LayerArgs { layer, profile })),
+        ["keymap", "get", ..] => {
+            call(dev(2)?, Command::KeymapGet(KeyArgs { key: need(3, "KEY")?, layer: parse_layer()?, profile }))
+        }
+        ["keymap", "dump", ..] => call(dev(2)?, Command::KeymapDump(LayerArgs { layer: parse_layer()?, profile })),
         ["keymap", "set", _, _, spec @ ..] if !spec.is_empty() => {
             let function = Function::parse_spec(&spec.join(" "))?;
             call(
                 dev(2)?,
-                Command::KeymapSet(KeySetArgs { key: need(3, "KEY")?, layer, profile, function, write: o.write }),
+                Command::KeymapSet(KeySetArgs {
+                    key: need(3, "KEY")?,
+                    layer: parse_layer()?,
+                    profile,
+                    function,
+                    write: o.write,
+                }),
             )
         }
         ["keymap", "set", ..] => bail!("usage: uncoil keymap set DEVICE KEY MAPPING… --write"),
-        ["keymap", "reset", ..] => {
-            call(dev(2)?, Command::KeymapReset(KeyResetArgs { key: need(3, "KEY")?, layer, profile, write: o.write }))
-        }
+        ["keymap", "reset", ..] => call(
+            dev(2)?,
+            Command::KeymapReset(KeyResetArgs { key: need(3, "KEY")?, layer: parse_layer()?, profile, write: o.write }),
+        ),
         ["keymap", "export", ..] => {
-            let layers = match o.layer.as_deref() {
+            let layers = match o.layer.as_deref().map(str::to_ascii_lowercase).as_deref() {
                 None | Some("both" | "all") => vec![Layer::Normal, Layer::Hypershift],
-                Some(_) => vec![layer],
+                Some(_) => vec![parse_layer()?],
             };
             Action::Export { device: dev(2)?, file: need(3, "FILE")?, layers, profile }
         }
@@ -549,7 +560,7 @@ fn run(argv: &[String]) -> Result<()> {
         }
         Action::Export { device, file, layers, profile } => {
             let mut c = connect(&o)?;
-            let id = resolve_id(&mut c, &device).unwrap_or_else(|| device.clone());
+            let id = resolve(&mut c, &device)?.0;
             let mut out = KeymapFile { device: id, profile, ..Default::default() };
             for layer in layers {
                 let rows: Vec<KeyMapping> =
@@ -777,15 +788,18 @@ fn find_look<'a>(c: &'a Config, name: &str) -> Result<&'a uncoil_core::look::Loo
         .ok_or_else(|| anyhow!("no look named `{name}` (see `uncoil looks`)"))
 }
 
-fn resolve_id(c: &mut Client, query: &str) -> Option<String> {
-    resolve(c, query).map(|(id, _)| id)
+/// The device's id and kind, from `capabilities`.
+fn resolve_with(
+    call: &mut impl FnMut(Option<&str>, &Command) -> Result<Response>,
+    query: &str,
+) -> Result<(String, Kind)> {
+    let caps: Capabilities = call(Some(query), &Command::Capabilities(CapabilitiesArgs::default()))?.into_result()?;
+    Ok((caps.id, caps.kind))
 }
 
 /// The device's id and kind, from `capabilities`.
-fn resolve(c: &mut Client, query: &str) -> Option<(String, Kind)> {
-    let caps: Capabilities =
-        c.call(Some(query), &Command::Capabilities(CapabilitiesArgs::default())).ok()?.into_result().ok()?;
-    Some((caps.id, caps.kind))
+fn resolve(c: &mut Client, query: &str) -> Result<(String, Kind)> {
+    resolve_with(&mut |d, cmd| c.call(d, cmd), query)
 }
 
 /// One change an import makes: layer, key name, new mapping, current mapping.
@@ -794,8 +808,8 @@ type Change = (Layer, String, Function, KeyMapping);
 /// Check and order an import's writes. On a mouse the normal layer must still have a left click once every
 /// change is applied (else nothing is written), and the key that gains left click is written before the one
 /// that loses it, so the daemon's left-click guard never stops the import half-way.
-fn plan_import(kind: Option<Kind>, normal: &[KeyMapping], mut changes: Vec<Change>) -> Result<Vec<Change>> {
-    if kind != Some(Kind::Mouse) || !changes.iter().any(|c| c.0 == Layer::Normal) {
+fn plan_import(kind: Kind, normal: &[KeyMapping], mut changes: Vec<Change>) -> Result<Vec<Change>> {
+    if kind != Kind::Mouse || !changes.iter().any(|c| c.0 == Layer::Normal) {
         return Ok(changes);
     }
     let left = Function::MouseButton { button: 1 };
@@ -815,14 +829,22 @@ fn plan_import(kind: Option<Kind>, normal: &[KeyMapping], mut changes: Vec<Chang
 }
 
 fn import(o: &Opts, device: &str, file: &str, write: bool) -> Result<()> {
+    let mut c = connect(o)?;
+    import_with(o, device, file, write, &mut |d, cmd| c.call(d, cmd))
+}
+
+fn import_with(
+    o: &Opts,
+    device: &str,
+    file: &str,
+    write: bool,
+    call: &mut impl FnMut(Option<&str>, &Command) -> Result<Response>,
+) -> Result<()> {
     let src = std::fs::read_to_string(file).with_context(|| format!("read {file}"))?;
     let f = KeymapFile::from_toml(&src)?;
-    let mut c = connect(o)?;
-    let resolved = resolve(&mut c, device);
-    if let Some((id, _)) = &resolved {
-        if id != &f.device {
-            bail!("{file} is a backup of {}, not {id}", f.device);
-        }
+    let (id, kind) = resolve_with(call, device)?;
+    if id != f.device {
+        bail!("{file} is a backup of {}, not {id}", f.device);
     }
     // what changes
     let mut changes: Vec<Change> = vec![];
@@ -833,7 +855,7 @@ fn import(o: &Opts, device: &str, file: &str, write: bool) -> Result<()> {
             continue;
         }
         let rows: Vec<KeyMapping> =
-            c.call(Some(device), &Command::KeymapDump(LayerArgs { layer, profile: f.profile }))?.into_result()?;
+            call(Some(device), &Command::KeymapDump(LayerArgs { layer, profile: f.profile }))?.into_result()?;
         if layer == Layer::Normal {
             normal = rows.clone();
         }
@@ -846,25 +868,89 @@ fn import(o: &Opts, device: &str, file: &str, write: bool) -> Result<()> {
         }
     }
     if changes.is_empty() {
-        println!("{device} already matches {file}");
+        if o.json {
+            let out = serde_json::json!({
+                "dry_run": !write,
+                "device": id,
+                "profile": f.profile,
+                "changes": [],
+                "results": [],
+                "verified": true,
+                "unchanged": true,
+            });
+            println!("{}", serde_json::to_string_pretty(&out)?);
+        } else {
+            println!("{device} already matches {file}");
+        }
         return Ok(());
     }
-    let changes = plan_import(resolved.map(|(_, k)| k), &normal, changes)?;
-    for (layer, key, target, cur) in &changes {
-        println!("  {:<10} {:<14} {:<28} -> {target}", layer.as_str(), key, cur.function.to_string());
-    }
+    let changes = plan_import(kind, &normal, changes)?;
     if !write {
-        println!("{} change(s); nothing written. Repeat with --write to apply.", changes.len());
+        if o.json {
+            let items: Vec<Value> = changes
+                .iter()
+                .map(|(layer, key, target, cur)| {
+                    serde_json::json!({
+                        "layer": layer.as_str(),
+                        "key": key,
+                        "before": cur.function.to_string(),
+                        "after": target.to_string(),
+                    })
+                })
+                .collect();
+            let out = serde_json::json!({
+                "dry_run": true,
+                "device": id,
+                "profile": f.profile,
+                "changes": items,
+                "verified": true,
+            });
+            println!("{}", serde_json::to_string_pretty(&out)?);
+        } else {
+            for (layer, key, target, cur) in &changes {
+                println!("  {:<10} {:<14} {:<28} -> {target}", layer.as_str(), key, cur.function.to_string());
+            }
+            println!("{} change(s); nothing written. Repeat with --write to apply.", changes.len());
+        }
         return Ok(());
     }
-    for (layer, key, function, _) in changes {
-        let r: WriteResult<KeyMapping> = c
-            .call(
-                Some(device),
-                &Command::KeymapSet(KeySetArgs { key: key.clone(), layer, profile: f.profile, function, write: true }),
-            )?
-            .into_result()?;
-        print_write(&key, layer, &r);
+    let mut results: Vec<WriteResult<KeyMapping>> = vec![];
+    let mut unverified: Vec<String> = vec![];
+    for (layer, key, function, cur) in &changes {
+        if !o.json {
+            println!("  {:<10} {:<14} {:<28} -> {function}", layer.as_str(), key, cur.function.to_string());
+        }
+        let r: WriteResult<KeyMapping> = call(
+            Some(device),
+            &Command::KeymapSet(KeySetArgs {
+                key: key.clone(),
+                layer: *layer,
+                profile: f.profile,
+                function: function.clone(),
+                write: true,
+            }),
+        )?
+        .into_result()?;
+        if !r.verified {
+            unverified.push(format!("{key} ({})", layer.as_str()));
+        }
+        if !o.json {
+            print_write(key, *layer, &r);
+        }
+        results.push(r);
+    }
+    if o.json {
+        let out = serde_json::json!({
+            "dry_run": false,
+            "device": id,
+            "profile": f.profile,
+            "results": results,
+            "verified": unverified.is_empty(),
+        });
+        println!("{}", serde_json::to_string_pretty(&out)?);
+    }
+    if !unverified.is_empty() {
+        bail!("read-back differed for: {}", unverified.join(", "));
     }
     Ok(())
 }
@@ -1336,6 +1422,17 @@ mod tests {
         assert!(
             matches!(p("keymap export kb b.toml --layer fn").unwrap().1, Action::Export { ref layers, .. } if layers == &[Layer::Hypershift])
         );
+        assert!(
+            matches!(p("keymap export kb b.toml --layer both").unwrap().1, Action::Export { ref layers, .. } if layers == &[Layer::Normal, Layer::Hypershift])
+        );
+        assert!(
+            matches!(p("keymap export kb b.toml --layer all").unwrap().1, Action::Export { ref layers, .. } if layers == &[Layer::Normal, Layer::Hypershift])
+        );
+        assert!(
+            matches!(p("keymap export kb b.toml --layer BOTH").unwrap().1, Action::Export { ref layers, .. } if layers == &[Layer::Normal, Layer::Hypershift])
+        );
+        assert!(p("keymap export kb b.toml --layer sideways").is_err());
+        assert!(p("keymap get kb P --layer both").is_err());
         assert!(matches!(p("keymap import kb b.toml --write").unwrap().1, Action::Import { write: true, .. }));
         assert!(matches!(p("").unwrap().1, Action::Help));
         assert!(p("frobnicate").is_err());
@@ -1509,7 +1606,7 @@ mod tests {
         let normal = [row("LEFT_CLICK", "button 1"), row("RIGHT_CLICK", "button 2"), row("BACK", "button 4")];
         // swap left and back: the back button gains left click first, then the main button loses it
         let plan = plan_import(
-            Some(Kind::Mouse),
+            Kind::Mouse,
             &normal,
             vec![change("LEFT_CLICK", "button 1", "button 4"), change("BACK", "button 4", "button 1")],
         )
@@ -1517,13 +1614,90 @@ mod tests {
         let order: Vec<&str> = plan.iter().map(|c| c.1.as_str()).collect();
         assert_eq!(order, ["BACK", "LEFT_CLICK"]);
         // a backup that takes left click away entirely is refused before anything is written
-        let e = plan_import(Some(Kind::Mouse), &normal, vec![change("LEFT_CLICK", "button 1", "button 3")]);
+        let e = plan_import(Kind::Mouse, &normal, vec![change("LEFT_CLICK", "button 1", "button 3")]);
         assert!(e.unwrap_err().to_string().contains("no button that left-clicks"));
         // keyboards and the Hypershift layer are not guarded
-        assert!(plan_import(Some(Kind::Keyboard), &normal, vec![change("LEFT_CLICK", "button 1", "button 3")]).is_ok());
+        assert!(plan_import(Kind::Keyboard, &normal, vec![change("LEFT_CLICK", "button 1", "button 3")]).is_ok());
         let mut fn_layer = change("LEFT_CLICK", "button 1", "button 3");
         fn_layer.0 = Layer::Hypershift;
-        assert!(plan_import(Some(Kind::Mouse), &normal, vec![fn_layer]).is_ok());
+        assert!(plan_import(Kind::Mouse, &normal, vec![fn_layer]).is_ok());
+    }
+
+    #[test]
+    fn import_with_fails_closed_and_flags_unverified_writes() {
+        let dir = std::env::temp_dir().join(format!("uncoil-cli-import-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let file = dir.join("backup.toml");
+        let mut km = KeymapFile { device: "kb-1".into(), profile: 1, ..Default::default() };
+        km.normal.insert("P".into(), "key PRINT_SCREEN".into());
+        std::fs::write(&file, km.to_toml().unwrap()).unwrap();
+        let file_s = file.to_string_lossy().into_owned();
+        let opts = Opts { json: true, ..Default::default() };
+
+        // Failed resolve stops before keymap.dump or keymap.set.
+        let mut seen = vec![];
+        let err = import_with(&opts, "kb-1", &file_s, true, &mut |_, cmd| {
+            seen.push(cmd.name().to_string());
+            Ok(Response::err(None, "cannot resolve"))
+        })
+        .unwrap_err();
+        assert!(err.to_string().contains("cannot resolve"), "{err}");
+        assert_eq!(seen, vec!["capabilities"]);
+
+        // Device mismatch stops before keymap.dump or keymap.set.
+        let caps = |id: &str| Capabilities {
+            id: id.into(),
+            name: id.into(),
+            kind: Kind::Keyboard,
+            connected: true,
+            features: vec![],
+            hw_effects: vec![],
+            scroll_v2_mode: false,
+            dpi_stored: false,
+            keymap_layers: vec![],
+            keys: vec![],
+            dial_modes: vec![],
+            probed: None,
+            support: Support::Supported,
+            checks: vec![],
+            unverified: vec![],
+            actuation: None,
+        };
+        let mut seen = vec![];
+        let err = import_with(&opts, "kb-2", &file_s, true, &mut |_, cmd| {
+            seen.push(cmd.name().to_string());
+            Ok(Response::ok(None, raw(&caps("kb-2"))))
+        })
+        .unwrap_err();
+        assert!(err.to_string().contains("backup of kb-1, not kb-2"), "{err}");
+        assert_eq!(seen, vec!["capabilities"]);
+
+        // Dry-run succeeds with --json.
+        assert!(import_with(&opts, "kb-1", &file_s, false, &mut |_, cmd| match cmd {
+            Command::Capabilities(_) => Ok(Response::ok(None, raw(&caps("kb-1")))),
+            Command::KeymapDump(_) => Ok(Response::ok(None, raw(&vec![row("P", "key P")]))),
+            other => panic!("unexpected {other:?}"),
+        })
+        .is_ok());
+
+        // Write returning verified=false returns Err.
+        let err = import_with(&opts, "kb-1", &file_s, true, &mut |_, cmd| match cmd {
+            Command::Capabilities(_) => Ok(Response::ok(None, raw(&caps("kb-1")))),
+            Command::KeymapDump(_) => Ok(Response::ok(None, raw(&vec![row("P", "key P")]))),
+            Command::KeymapSet(_) => Ok(Response::ok(
+                None,
+                raw(&WriteResult {
+                    before: row("P", "key P"),
+                    after: row("P", "key P"),
+                    verified: false,
+                    unchanged: false,
+                }),
+            )),
+            other => panic!("unexpected {other:?}"),
+        })
+        .unwrap_err();
+        assert!(err.to_string().contains("read-back differed"), "{err}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

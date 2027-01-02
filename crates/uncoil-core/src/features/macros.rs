@@ -115,13 +115,19 @@ fn header_args(id: u16, offset: usize) -> Vec<u8> {
 }
 
 /// `len` bytes of steps from `offset` (at most [`CHUNK`]).
-pub fn get_data(tid: u8, id: u16, offset: usize, len: usize) -> Report {
-    Report::sized(tid, (len + 7) as u8, CLASS, GET_DATA, &data_args(id, offset, len))
+pub fn get_data(tid: u8, id: u16, offset: usize, len: usize) -> Result<Report> {
+    if len > CHUNK {
+        bail!("macro data chunk length {len} exceeds {CHUNK}");
+    }
+    Ok(Report::sized(tid, (len + 7) as u8, CLASS, GET_DATA, &data_args(id, offset, len)))
 }
 
-pub fn get_header(tid: u8, id: u16, offset: usize, len: usize) -> Report {
+pub fn get_header(tid: u8, id: u16, offset: usize, len: usize) -> Result<Report> {
+    if len > CHUNK {
+        bail!("macro header chunk length {len} exceeds {CHUNK}");
+    }
     let a = header_args(id, offset);
-    Report::sized(tid, (len + 6) as u8, CLASS, GET_HEADER, &a[..4])
+    Ok(Report::sized(tid, (len + 6) as u8, CLASS, GET_HEADER, &a[..4]))
 }
 
 /// The reports that store `data` as the steps of macro `id`.
@@ -172,40 +178,74 @@ pub fn parse_count(r: &Reply) -> u16 {
 
 /// The `n` ids of a [`get_ids`] reply.
 pub fn parse_ids(r: &Reply, start: u16, n: usize) -> Result<Vec<u16>> {
-    if be16(&r.raw) != start {
-        bail!("macro list reply starts at {}, asked for {start}", be16(&r.raw));
+    let want = n.min(IDS_PER_READ);
+    let a = r.args();
+    let need = 4 + 2 * want;
+    if a.len() < need {
+        bail!("macro list reply declared {} bytes, expected at least {need}", a.len());
     }
-    Ok(r.raw[4..4 + 2 * n.min(IDS_PER_READ)].chunks(2).map(be16).collect())
+    if be16(a) != start {
+        bail!("macro list reply starts at {}, asked for {start}", be16(a));
+    }
+    let count = be16(&a[2..4]) as usize;
+    if count < want {
+        bail!("macro list reply reports {count} macros, expected at least {want}");
+    }
+    Ok(a[4..need].chunks_exact(2).map(be16).collect())
 }
 
 fn same_macro(r: &Reply, id: u16) -> Result<()> {
-    if be16(&r.raw) != id {
-        bail!("reply is for macro {}, asked for {id}", be16(&r.raw));
+    let a = r.args();
+    if a.len() < 2 {
+        bail!("macro reply declared {} bytes, expected at least 2", a.len());
+    }
+    if be16(a) != id {
+        bail!("reply is for macro {}, asked for {id}", be16(a));
     }
     Ok(())
 }
 
 pub fn parse_size(r: &Reply, id: u16) -> Result<u32> {
+    let a = r.args();
+    if a.len() < 6 {
+        bail!("macro {id} size reply declared {} bytes, expected at least 6", a.len());
+    }
     same_macro(r, id)?;
-    Ok(be32(&r.raw[2..]))
+    Ok(be32(&a[2..6]))
 }
 
 pub fn parse_data(r: &Reply, id: u16, offset: usize, len: usize) -> Result<Vec<u8>> {
+    if len > CHUNK {
+        bail!("macro data chunk length {len} exceeds {CHUNK}");
+    }
+    let a = r.args();
+    let need = 7 + len;
+    if a.len() < need {
+        bail!("macro {id} data reply declared {} bytes, expected at least {need}", a.len());
+    }
     same_macro(r, id)?;
-    let (at, got) = (be32(&r.raw[2..]) as usize, r.raw[6] as usize);
+    let (at, got) = (be32(&a[2..6]) as usize, a[6] as usize);
     if at != offset || got != len {
         bail!("macro {id} answered {got} bytes at {at}, asked for {len} at {offset}");
     }
-    Ok(r.raw[7..7 + len].to_vec())
+    Ok(a[7..need].to_vec())
 }
 
 pub fn parse_header(r: &Reply, id: u16, offset: usize, len: usize) -> Result<Vec<u8>> {
+    if len > CHUNK {
+        bail!("macro header chunk length {len} exceeds {CHUNK}");
+    }
+    let a = r.args();
+    let need = 6 + len;
+    if a.len() < need {
+        bail!("macro {id} header reply declared {} bytes, expected at least {need}", a.len());
+    }
     same_macro(r, id)?;
-    let at = be16(&r.raw[2..]) as usize;
+    let at = be16(&a[2..4]) as usize;
     if at != offset {
         bail!("macro {id} answered its header at {at}, asked for {offset}");
     }
-    Ok(r.raw[6..6 + len].to_vec())
+    Ok(a[6..need].to_vec())
 }
 
 // ---- header -------------------------------------------------------------------------------------
@@ -226,13 +266,18 @@ pub fn header(guid: [u8; 16], name: &str, steps: usize) -> Vec<u8> {
 
 pub fn header_guid(h: &[u8]) -> [u8; 16] {
     let mut g = [0u8; 16];
-    g.copy_from_slice(&h[..16]);
+    if let Some(src) = h.get(..16) {
+        g.copy_from_slice(src);
+    }
     g
 }
 
 /// The name in a header; empty when it has none (a blank header reads as all 0xFF or zero).
 pub fn header_name(h: &[u8]) -> String {
-    let name = &h[NAME_AT..NAME_AT + MAX_NAME + 1];
+    let Some(rest) = h.get(NAME_AT..) else {
+        return String::new();
+    };
+    let name = &rest[..rest.len().min(MAX_NAME)];
     let end = name.iter().position(|&b| b == 0 || b == 0xFF).unwrap_or(name.len());
     String::from_utf8_lossy(&name[..end]).trim().to_string()
 }
@@ -587,7 +632,10 @@ mod tests {
         let w = set_data(1, 3, &data);
         assert_eq!(w.len(), 2);
         assert_eq!(w[1].args, [0, 3, 0, 0, 0, 64, 6, 64, 65, 66, 67, 68, 69]);
-        assert_eq!(get_data(1, 3, 64, 6).size, 13);
+        assert_eq!(get_data(1, 3, 64, 6).unwrap().size, 13);
+        assert!(get_data(1, 3, 0, CHUNK + 1).is_err());
+        assert!(get_header(1, 3, 0, CHUNK + 1).is_err());
+        assert!(get_header(1, 3, 0, 250).is_err());
         let h = set_header(1, 3, &[0; HEADER_LEN]);
         assert_eq!((h.len(), h[3].size), (4, 58 + 6));
         assert_eq!(h[3].args[..6], [0, 3, 0, 192, 0, 250]);
@@ -598,13 +646,34 @@ mod tests {
             MacroStorage { max_macros: 100, total_bytes: 0x16800, free_bytes: 0x10000, recyclable_bytes: 512 }
         );
         assert_eq!(parse_ids(&reply(&[0, 0, 0, 2, 0, 1, 0, 250]), 0, 2).unwrap(), [1, 250]);
+        // Total-count firmware reports count > IDS_PER_READ across pages; accept when count >= want.
+        let mut page = vec![0, 0, 0, 70];
+        for i in 1..=32u16 {
+            page.extend(i.to_be_bytes());
+        }
+        assert_eq!(parse_ids(&reply(&page), 0, 32).unwrap().len(), 32);
+        // Short replies, wrong start, and count < want (including all-zero header) are rejected.
+        assert!(parse_ids(&reply(&[0, 0, 0, 2]), 0, 2).is_err());
+        assert!(parse_ids(&reply(&[0, 0, 0, 2, 0, 1]), 0, 2).is_err());
+        assert!(parse_ids(&reply(&[0, 0, 0, 1, 0, 1, 0, 2]), 0, 2).is_err());
+        assert!(parse_ids(&reply(&[0, 0, 0, 0, 0, 0]), 0, 1).is_err());
         assert!(parse_ids(&reply(&[0, 0, 0, 2]), 32, 2).is_err());
+        // Short size reply is rejected.
+        assert!(parse_size(&reply(&[0, 3, 0, 0, 0]), 3).is_err());
         // the reply to the previous piece is not taken for this one
         let r = reply(&w[0].args);
         assert_eq!(parse_data(&r, 3, 0, 64).unwrap(), data[..64]);
         assert!(parse_data(&r, 3, 64, 6).is_err());
         assert!(parse_data(&r, 4, 0, 64).is_err());
+        assert!(parse_data(&r, 3, 0, CHUNK + 1).is_err());
+        assert!(parse_data(&reply(&w[0].args[..7 + 63]), 3, 0, 64).is_err());
         assert!(parse_header(&reply(&h[0].args), 3, 64, 64).is_err());
+        assert!(parse_header(&reply(&h[0].args), 3, 0, CHUNK + 1).is_err());
+        assert!(parse_header(&reply(&h[0].args[..6 + 63]), 3, 0, 64).is_err());
+        // Bytes 4..6 on 06/8C replies are 0 in FakeMacros and unverified on hardware.
+        let mut fake_hdr = vec![0, 3, 0, 0, 0, 0];
+        fake_hdr.extend(vec![0xAA; 64]);
+        assert_eq!(parse_header(&reply(&fake_hdr), 3, 0, 64).unwrap().len(), 64);
     }
 
     #[test]
@@ -615,6 +684,13 @@ mod tests {
         assert_eq!((header_name(&h).as_str(), header_guid(&h)), ("Déjà vu", [7; 16]));
         assert_eq!(header_name(&[0xFF; HEADER_LEN]), "");
         assert_eq!(header_name(&header([0; 16], &"é".repeat(80), 1)), "é".repeat(49), "cut between characters");
+        // Short slices do not panic and names are bounded to MAX_NAME (99) bytes.
+        assert_eq!(header_guid(&[]), [0; 16]);
+        assert_eq!(header_guid(&[1; 15]), [0; 16]);
+        assert_eq!(header_name(&[]), "");
+        assert_eq!(header_name(&[b'x'; NAME_AT - 1]), "");
+        assert_eq!(header_name(&[b'x'; NAME_AT + 5]), "xxxxx");
+        assert_eq!(header_name(&[b'x'; HEADER_LEN]).len(), MAX_NAME);
         assert_eq!(check_name("  Paste ").unwrap(), "Paste");
         assert!(check_name(" ").is_err() && check_name("a\nb").is_err() && check_name(&"x".repeat(100)).is_err());
     }

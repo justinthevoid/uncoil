@@ -110,6 +110,30 @@ may change config and device-file formats; such changes are called out under **C
 
 ### Fixed
 
+- **Fail-closed onboard-write safety and protocol reply checks.**
+  - Protocol parsers now validate declared reply lengths and echoed identifiers before reading fields:
+    dial state (`17/80`, size and profile), scroll wheel (`02/94`/`02/B0`/`02/96`/`02/97`, size and
+    `VARSTORE` byte), OLED getters and brightness (`17/82`–`17/96`), profile byte reads (`05/8A`, `05/80`,
+    `05/84`), and macro commands (`06/8B`, `06/88`, `06/89`, `06/8C`, chunk bounds on `get_data`/`get_header`,
+    and safe 99-byte header name/GUID slicing).
+  - `actuation::tenths_to_raw` clamps to `4.0 mm` to avoid `u16` overflow, `actuation::set_v3` rejects
+    RAM profile `0` and duplicate key IDs, `DpiStages::clamp` caps active index to `u8::MAX`, and key
+    lookups try an exact normalized match before stripping a `KEY` prefix (so `KEYPAD_1` resolves cleanly).
+  - `keymap.reset` refuses to reset a Hypershift entry with no recorded original (instead of applying the
+    Normal-layer default) and records reset writes under `keymap.reset` so a second reset cannot toggle
+    back. Performance, power, and scroll writes now abort on failed pre-write reads and record `failed` on
+    failed post-write read-backs.
+  - `actuation_write` validates every batch report before journaling, keeps per-batch verified read-backs,
+    and marks `verified = false` with `partial_error` if the final read-back fails. `Journal::actuation_originals`
+    preserves already-proven originals across later orphaned entries and marks malformed `failed` records
+    ambiguous. `info.get` retries on keyboards until layout or variant info succeeds.
+  - `macro.delete` refuses to proceed when `05/81` returns an empty profile list, and macro rollback
+    (`put_back`) erases and restores if reading a half-written replacement fails. Read-only checks no
+    longer let a recovered device-lock contention mask a later real failure.
+  - `uncoil keymap export` accepts `--layer both` and `--layer all`; `uncoil keymap import` now fails
+    closed if device resolution fails, honours `--json`, and exits non-zero when read-back differs.
+  - Added optional `dpi_stored` to `Capabilities` for mice whose live DPI uses `VARSTORE` (omitted when
+    `false`).
 - **Device recovery.** Preparing one device no longer blocks the daemon loop. The daemon backs off
   when a device fails to open and retries transient HID timeouts. A wake clears open backoff and
   devices already connected retry preparation every second. Wireless lighting follows the receiver's

@@ -721,6 +721,9 @@ pub struct Capabilities {
     /// Whether the scroll wheel supports the Gen-2 precision tactile mode.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub scroll_v2_mode: bool,
+    /// Whether live DPI (`04/05`) uses VARSTORE (persists to onboard memory).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub dpi_stored: bool,
     #[serde(default)]
     pub keymap_layers: Vec<Layer>,
     #[serde(default)]

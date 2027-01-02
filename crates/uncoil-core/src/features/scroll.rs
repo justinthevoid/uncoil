@@ -124,8 +124,15 @@ pub fn parse(reply: &Reply, s: Setting) -> Result<u8> {
 
 /// The value in argument 1: 0..=2 for v2 scroll mode, otherwise 0 or 1.
 pub fn parse_for(reply: &Reply, s: Setting, v2_mode: bool) -> Result<u8> {
+    let a = reply.args();
+    if a.len() < 2 {
+        bail!("{} reply declared {} bytes, expected at least 2", s.name(), a.len());
+    }
+    if a[0] != VARSTORE {
+        bail!("{} reply storage byte is {}, expected {VARSTORE}", s.name(), a[0]);
+    }
     let max = if s == Setting::Mode && v2_mode { 2 } else { 1 };
-    let v = reply.raw[1];
+    let v = a[1];
     if v <= max {
         Ok(v)
     } else if max == 2 {
@@ -241,5 +248,12 @@ mod tests {
         assert_eq!(&set_for(0x1F, Setting::Acceleration, 1, true).to_wire()[7..11], &[0x02, 0x16, 1, 1]);
         assert_eq!(&get_for(0x1F, Setting::SmartReel, true).to_wire()[7..9], &[0x02, 0x97]);
         assert!(parse_for(&reply(0x96, &[1, 2]), Setting::Acceleration, true).is_err());
+        // Short replies and wrong storage byte are rejected.
+        for size in [0u8, 1u8] {
+            let short = Reply { size, ..reply(0x94, &[1, 0]) };
+            assert!(parse_for(&short, Setting::Mode, false).is_err());
+        }
+        assert!(parse_for(&reply(0x94, &[0, 0]), Setting::Mode, false).is_err());
+        assert!(parse_for(&reply(0xB0, &[0, 2]), Setting::Mode, true).is_err());
     }
 }

@@ -114,9 +114,7 @@ struct LockWatch<'a> {
 impl Transport for LockWatch<'_> {
     fn query(&mut self, request: &uncoil_core::proto::Report) -> anyhow::Result<uncoil_core::proto::Reply> {
         let r = self.t.query(request);
-        if let Err(e) = &r {
-            self.busy |= uncoil_hid::guard::is_busy(e);
-        }
+        self.busy = r.as_ref().err().is_some_and(uncoil_hid::guard::is_busy);
         r
     }
 
@@ -125,9 +123,7 @@ impl Transport for LockWatch<'_> {
         request: &uncoil_core::proto::Report,
     ) -> Result<uncoil_core::proto::Reply, QueryOnceError> {
         let r = self.t.query_once(request);
-        if let Err(QueryOnceError::BeforeSend(e)) = &r {
-            self.busy |= uncoil_hid::guard::is_busy(e);
-        }
+        self.busy = matches!(&r, Err(QueryOnceError::BeforeSend(e)) if uncoil_hid::guard::is_busy(e));
         r
     }
 }
@@ -198,8 +194,10 @@ fn check(t: &mut dyn Transport, def: &DeviceDef, tid: u8, f: Feature) -> Result<
             Ok(read.join(", "))
         }
         Feature::Profiles => {
-            let max = profile::parse_byte(&query_ok(t, &profile::get_max(tid)).map_err(e)?);
-            let count = profile::parse_byte(&query_ok(t, &profile::get_count(tid)).map_err(e)?);
+            let max = profile::parse_byte_checked(&query_ok(t, &profile::get_max(tid)).map_err(e)?)
+                .ok_or("max profiles reply declared 0 bytes")?;
+            let count = profile::parse_byte_checked(&query_ok(t, &profile::get_count(tid)).map_err(e)?)
+                .ok_or("profile count reply declared 0 bytes")?;
             if max == 0 || max > 16 || count > max {
                 return Err(format!("profiles read {count} of {max}"));
             }
@@ -252,7 +250,7 @@ fn check(t: &mut dyn Transport, def: &DeviceDef, tid: u8, f: Feature) -> Result<
             Ok(read.join(", "))
         }
         Feature::Dial => {
-            let s = dial::parse_state(&query_ok(t, &dial::get_active_mode(tid, 1)).map_err(e)?);
+            let s = dial::parse_state(&query_ok(t, &dial::get_active_mode(tid, 1)).map_err(e)?, 1).map_err(e)?;
             match s.mode {
                 Some(m) => Ok(format!("dial mode {}", m.name())),
                 None => Err(format!("dial reads unknown mode {}", s.mode_id)),
@@ -276,10 +274,7 @@ fn check(t: &mut dyn Transport, def: &DeviceDef, tid: u8, f: Feature) -> Result<
         }
         Feature::Macros => crate::macros::check(t, tid).map_err(e),
         Feature::Oled => {
-            let b = query_ok(t, &oled::get(tid, oled::BRIGHTNESS)).map_err(e)?.raw[0];
-            if b > 100 {
-                return Err(format!("display brightness reads {b}%"));
-            }
+            let b = oled::parse_brightness(&query_ok(t, &oled::get(tid, oled::BRIGHTNESS)).map_err(e)?).map_err(e)?;
             Ok(format!("display brightness {b}%"))
         }
         Feature::Actuation => {
@@ -484,5 +479,61 @@ mod tests {
         dev.set_actuation(3, 31, actuation::ActuationThreshold { release_raw: 19656, press_raw: 19656 });
         let e = check(&mut dev, &def, 0x1F, Feature::Actuation).unwrap_err();
         assert!(e.contains("invalid release/press pair"), "{e}");
+    }
+
+    #[test]
+    fn busy_lock_does_not_mask_a_later_real_failure() {
+        struct BusyThenFail;
+        impl Transport for BusyThenFail {
+            fn query(&mut self, r: &uncoil_core::proto::Report) -> anyhow::Result<uncoil_core::proto::Reply> {
+                if r.class == 0x04 && r.id == 0x85 {
+                    Err(anyhow::Error::new(uncoil_hid::guard::Busy("mouse".into())))
+                } else {
+                    Err(anyhow::anyhow!("device answered Fail"))
+                }
+            }
+
+            fn query_once(
+                &mut self,
+                r: &uncoil_core::proto::Report,
+            ) -> Result<uncoil_core::proto::Reply, QueryOnceError> {
+                self.query(r).map_err(QueryOnceError::AfterSend)
+            }
+        }
+
+        let mut watch = LockWatch { t: &mut BusyThenFail, busy: false };
+        let _ = watch.query(&perf::get_dpi(0x1F, perf::DpiStorage::Nostore));
+        assert!(watch.busy);
+        let _ = watch.query(&perf::get_stages(0x1F));
+        assert!(!watch.busy, "a later non-busy error clears the lock-busy flag");
+    }
+
+    #[test]
+    fn profiles_and_oled_checks_reject_empty_replies() {
+        struct EmptyReply;
+        impl Transport for EmptyReply {
+            fn query(&mut self, r: &uncoil_core::proto::Report) -> anyhow::Result<uncoil_core::proto::Reply> {
+                Ok(uncoil_core::proto::Reply {
+                    status: uncoil_core::proto::Status::Ok,
+                    transaction_id: 0x1F,
+                    size: 0,
+                    class: r.class,
+                    id: r.id,
+                    raw: [0; uncoil_core::proto::MAX_ARGS],
+                })
+            }
+
+            fn query_once(
+                &mut self,
+                r: &uncoil_core::proto::Report,
+            ) -> Result<uncoil_core::proto::Reply, QueryOnceError> {
+                self.query(r).map_err(QueryOnceError::AfterSend)
+            }
+        }
+
+        let kb = builtin().into_iter().find(|d| d.id == "razer-blackwidow-v4-pro-75").unwrap();
+        let mut t = EmptyReply;
+        assert!(check(&mut t, &kb, 0x1F, Feature::Profiles).unwrap_err().contains("0 bytes"));
+        assert!(check(&mut t, &kb, 0x1F, Feature::Oled).unwrap_err().contains("0 bytes"));
     }
 }

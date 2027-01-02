@@ -248,14 +248,15 @@ impl Journal {
             pendings.push((i, e, before, pairing));
         }
 
-        // Keys touched by a paired write (Done, or Failed with applied/unknown).
+        // Keys touched by a paired write (Done, or Failed with applied/unknown; malformed JSON fails closed).
+        let parse_outcome = |t: &JournalEntry| serde_json::from_str::<ActuationBatchOutcome>(&t.after);
         let touched_keys = |before: &BTreeMap<u8, ActuationThreshold>, pairing: &Pairing<'_>| -> HashSet<u8> {
             match pairing {
                 Pairing::Done => before.keys().copied().collect(),
-                Pairing::Failed(t) => {
-                    let parsed = serde_json::from_str::<ActuationBatchOutcome>(&t.after).unwrap_or_default();
-                    parsed.applied.into_iter().chain(parsed.unknown).collect()
-                }
+                Pairing::Failed(t) => match parse_outcome(t) {
+                    Ok(parsed) => parsed.applied.into_iter().chain(parsed.unknown).collect(),
+                    Err(_) => before.keys().copied().collect(),
+                },
                 Pairing::Orphan => HashSet::new(),
             }
         };
@@ -265,7 +266,7 @@ impl Journal {
 
         for (p_idx, (_, _, before, pairing)) in pendings.iter().enumerate() {
             match pairing {
-                Pairing::Done | Pairing::Failed(_) => {
+                Pairing::Done => {
                     for &k in &paired_touches[p_idx] {
                         if !out.ambiguous.contains(&k) {
                             if let Some(&orig) = before.get(&k) {
@@ -274,15 +275,36 @@ impl Journal {
                         }
                     }
                 }
+                Pairing::Failed(t) => match parse_outcome(t) {
+                    Ok(parsed) => {
+                        for k in parsed.applied.into_iter().chain(parsed.unknown) {
+                            if !out.ambiguous.contains(&k) {
+                                if let Some(&orig) = before.get(&k) {
+                                    out.originals.entry(k).or_insert(orig);
+                                }
+                            }
+                        }
+                    }
+                    Err(_) => {
+                        for &k in before.keys() {
+                            if !out.originals.contains_key(&k) {
+                                out.ambiguous.insert(k);
+                            }
+                        }
+                    }
+                },
                 Pairing::Orphan => {
                     for (&k, &orig) in before {
+                        if out.originals.contains_key(&k) {
+                            // An earlier paired write already proved the pre-uncoil original.
+                            continue;
+                        }
                         let later_touched = paired_touches[p_idx + 1..].iter().any(|s| s.contains(&k));
                         if !later_touched && current.get(&k) == Some(&orig) {
                             // Unchanged and never written afterwards: treat crash-before-send as harmless.
                             continue;
                         }
                         // Cannot tell whether crash happened before or after HID delivery.
-                        out.originals.remove(&k);
                         out.ambiguous.insert(k);
                     }
                 }
@@ -367,6 +389,12 @@ pub fn run(
             let at = key_of(def, &a.key, a.layer, a.profile)?;
             let target = match journal.original(&def.id, a.profile, at.key.id, a.layer) {
                 Some(spec) => Function::parse_spec(&spec).with_context(|| format!("journal entry `{spec}`"))?,
+                None if a.layer == Layer::Hypershift => {
+                    bail!(
+                        "no recorded original for {} on the hypershift layer (factory defaults only exist for the normal layer)",
+                        at.key.name
+                    );
+                }
                 None => at.key.default_function().ok_or_else(|| {
                     anyhow!("no recorded original and no default for {} in the device definition", at.key.name)
                 })?,
@@ -374,20 +402,23 @@ pub fn run(
             write_key(t, tid, def, at, &target, journal, cmd.name())
         }
         Command::ProfileList => {
-            let max = profile::parse_byte(&query_read(t, &profile::get_max(tid))?);
-            let count = profile::parse_byte(&query_read(t, &profile::get_count(tid))?);
+            let max = profile::parse_byte_checked(&query_read(t, &profile::get_max(tid))?)
+                .ok_or_else(|| anyhow!("max profiles reply declared 0 bytes"))?;
+            let count = profile::parse_byte_checked(&query_read(t, &profile::get_count(tid))?)
+                .ok_or_else(|| anyhow!("profile count reply declared 0 bytes"))?;
             let ids = profile::parse_ids(&query_read(t, &profile::get_ids(tid))?);
-            let active = query_read(t, &profile::get_active(tid)).ok().map(|r| profile::parse_byte(&r));
+            let active = query_read(t, &profile::get_active(tid)).ok().and_then(|r| profile::parse_byte_checked(&r));
             Ok(Outcome::value(ipc::raw(&ProfileInfo { max, count, ids, active })))
         }
-        Command::DialGet(a) => {
-            Ok(Outcome::value(ipc::raw(&dial::parse_state(&query_read(t, &dial::get_active_mode(tid, a.profile))?))))
-        }
+        Command::DialGet(a) => Ok(Outcome::value(ipc::raw(&dial::parse_state(
+            &query_read(t, &dial::get_active_mode(tid, a.profile))?,
+            a.profile,
+        )?))),
         Command::DialSet(a) => {
             let enabled = a.enabled.clone().unwrap_or_else(|| DialMode::DEFAULT_ENABLED.to_vec());
             let report = dial::set_active_mode(tid, a.profile, a.mode, &enabled)?;
             let read = |t: &mut dyn Transport| -> Result<DialState> {
-                Ok(dial::parse_state(&query_read(t, &dial::get_active_mode(tid, a.profile))?))
+                dial::parse_state(&query_read(t, &dial::get_active_mode(tid, a.profile))?, a.profile)
             };
             let mut entry = JournalEntry::new(def, "dial");
             entry.profile = Some(a.profile);
@@ -418,8 +449,9 @@ pub fn run(
         Command::OledGet => Ok(Outcome::value(ipc::raw(&read_oled(t, tid)?))),
         Command::OledSet(a) => {
             let pct = a.brightness.ok_or_else(|| anyhow!("nothing to set (supported: brightness)"))?.min(100);
-            let read =
-                |t: &mut dyn Transport| -> Result<u8> { Ok(query_read(t, &oled::get(tid, oled::BRIGHTNESS))?.raw[0]) };
+            let read = |t: &mut dyn Transport| -> Result<u8> {
+                oled::parse_brightness(&query_read(t, &oled::get(tid, oled::BRIGHTNESS))?)
+            };
             let w = OnboardWrite {
                 entry: JournalEntry::new(def, "oled.brightness"),
                 requested: Some(pct.to_string()),
@@ -491,8 +523,10 @@ pub fn run(
         Command::InfoGet => {
             if checks.details.is_none() {
                 let d = read_details(t, def, tid);
-                // a device that did not answer is asked again next time
-                if d.firmware.is_some() {
+                // Only cache once firmware and (on keyboards) layout/variant succeeded, so transient 00/86 failures retry.
+                let complete = d.firmware.is_some()
+                    && (def.kind != Kind::Keyboard || d.layout_code.is_some() || d.variant.is_some());
+                if complete {
                     checks.details = Some(d.clone());
                 }
                 return Ok(Outcome::value(ipc::raw(&d)));
@@ -507,21 +541,36 @@ pub fn run(
 
 /// Everything readable about DPI and poll rate; `None` where the device lacks it or did not answer.
 fn read_performance(t: &mut dyn Transport, def: &DeviceDef, tid: u8) -> PerformanceState {
+    read_performance_for(t, def, tid, false, false, false).expect("best-effort read never fails")
+}
+
+/// Read performance fields; propagate errors for any field flagged as required.
+fn read_performance_for(
+    t: &mut dyn Transport,
+    def: &DeviceDef,
+    tid: u8,
+    need_dpi: bool,
+    need_stages: bool,
+    need_poll: bool,
+) -> Result<PerformanceState> {
     let mut s = PerformanceState::default();
     if let (true, Some(d)) = (def.has(Feature::Dpi), &def.dpi) {
-        s.dpi = query_read(t, &perf::get_dpi(tid, d.storage)).and_then(|r| perf::parse_dpi(&r)).ok();
+        let dpi_res = query_read(t, &perf::get_dpi(tid, d.storage)).and_then(|r| perf::parse_dpi(&r));
+        s.dpi = if need_dpi { Some(dpi_res?) } else { dpi_res.ok() };
         s.dpi_min = Some(d.min);
         s.dpi_max = Some(d.max);
         s.stages_max = d.stages_max;
         if d.stages_max > 0 {
-            s.stages = query_read(t, &perf::get_stages(tid)).and_then(|r| perf::parse_stages(&r)).ok();
+            let st_res = query_read(t, &perf::get_stages(tid)).and_then(|r| perf::parse_stages(&r));
+            s.stages = if need_stages { Some(st_res?) } else { st_res.ok() };
         }
     }
     if let (true, Some(p)) = (def.has(Feature::PollRate), &def.poll_rate) {
-        s.poll_hz = query_read(t, &perf::get_poll(tid, p.kind)).and_then(|r| perf::parse_poll(&r, p.kind)).ok();
+        let poll_res = query_read(t, &perf::get_poll(tid, p.kind)).and_then(|r| perf::parse_poll(&r, p.kind));
+        s.poll_hz = if need_poll { Some(poll_res?) } else { poll_res.ok() };
         s.poll_rates = p.rates.clone();
     }
-    s
+    Ok(s)
 }
 
 fn set_performance(
@@ -569,10 +618,12 @@ fn set_performance(
         if let Some(d) = dpi {
             query_ok(t, &dpi_report(d))?;
         }
-        return Ok(Outcome::value(ipc::raw(&read_performance(t, def, tid))));
+        return Ok(Outcome::value(ipc::raw(&read_performance_for(t, def, tid, dpi.is_some(), false, false)?)));
     }
 
-    let read = |t: &mut dyn Transport| -> Result<PerformanceState> { Ok(read_performance(t, def, tid)) };
+    let read = |t: &mut dyn Transport| -> Result<PerformanceState> {
+        read_performance_for(t, def, tid, dpi.is_some(), stages.is_some(), poll.is_some())
+    };
     let wants = |s: &PerformanceState| {
         dpi.is_none_or(|d| s.dpi == Some(d))
             && stages.as_ref().is_none_or(|x| s.stages.as_ref() == Some(x))
@@ -605,24 +656,35 @@ fn set_performance(
 }
 
 fn read_power(t: &mut dyn Transport, def: &DeviceDef, tid: u8) -> PowerState {
+    read_power_for(t, def, tid, false, false).expect("best-effort read never fails")
+}
+
+/// Read power fields; propagate errors for any field flagged as required.
+fn read_power_for(
+    t: &mut dyn Transport,
+    def: &DeviceDef,
+    tid: u8,
+    need_idle: bool,
+    need_low_battery: bool,
+) -> Result<PowerState> {
     let mut s = PowerState::default();
-    let Some(p) = &def.power else { return s };
+    let Some(p) = &def.power else { return Ok(s) };
     if p.battery {
         s.battery_pct = query_read(t, &power::get_battery(tid)).ok().map(|r| power::parse_battery(&r));
         s.charging = query_read(t, &power::get_charging(tid)).and_then(|r| power::parse_charging(&r)).ok();
     }
     if p.idle {
-        s.idle_s = query_read(t, &power::get_idle(tid)).and_then(|r| power::parse_idle(&r)).ok();
+        let idle_res = query_read(t, &power::get_idle(tid)).and_then(|r| power::parse_idle(&r));
+        s.idle_s = if need_idle { Some(idle_res?) } else { idle_res.ok() };
         s.idle_range = Some((power::IDLE_MIN, power::IDLE_MAX));
     }
     if p.low_battery {
-        s.low_battery_pct = query_read(t, &power::get_low_battery(tid))
-            .and_then(|r| power::parse_low_battery(&r))
-            .ok()
-            .map(power::raw_to_pct);
+        let low_res = query_read(t, &power::get_low_battery(tid)).and_then(|r| power::parse_low_battery(&r));
+        s.low_battery_pct =
+            if need_low_battery { Some(power::raw_to_pct(low_res?)) } else { low_res.ok().map(power::raw_to_pct) };
         s.low_battery_range = Some(power::low_battery_range_pct());
     }
-    s
+    Ok(s)
 }
 
 fn set_power(t: &mut dyn Transport, def: &DeviceDef, tid: u8, a: &PowerSetArgs, journal: &Journal) -> Result<Outcome> {
@@ -643,7 +705,9 @@ fn set_power(t: &mut dyn Transport, def: &DeviceDef, tid: u8, a: &PowerSetArgs, 
         idle.is_none_or(|v| s.idle_s == Some(v))
             && low_raw.is_none_or(|r| s.low_battery_pct == Some(power::raw_to_pct(r)))
     };
-    let read = |t: &mut dyn Transport| -> Result<PowerState> { Ok(read_power(t, def, tid)) };
+    let read = |t: &mut dyn Transport| -> Result<PowerState> {
+        read_power_for(t, def, tid, idle.is_some(), low_raw.is_some())
+    };
     let w = OnboardWrite {
         entry: JournalEntry::new(def, "power"),
         requested: None,
@@ -670,16 +734,23 @@ fn set_power(t: &mut dyn Transport, def: &DeviceDef, tid: u8, a: &PowerSetArgs, 
 
 /// The scroll wheel settings the device file enables; `None` where it lacks one or did not answer.
 fn read_scroll(t: &mut dyn Transport, def: &DeviceDef, tid: u8) -> ScrollState {
+    read_scroll_for(t, def, tid, &[]).expect("best-effort read never fails")
+}
+
+/// Read scroll wheel settings; propagate errors for any setting listed in `required`.
+fn read_scroll_for(t: &mut dyn Transport, def: &DeviceDef, tid: u8, required: &[Setting]) -> Result<ScrollState> {
     let mut s = ScrollState::default();
-    let Some(d) = &def.scroll else { return s };
+    let Some(d) = &def.scroll else { return Ok(s) };
     for setting in Setting::ALL.into_iter().filter(|x| d.has(*x)) {
-        if let Ok(v) = query_read(t, &scroll::get_for(tid, setting, d.v2_mode))
-            .and_then(|r| scroll::parse_for(&r, setting, d.v2_mode))
-        {
+        let res = query_read(t, &scroll::get_for(tid, setting, d.v2_mode))
+            .and_then(|r| scroll::parse_for(&r, setting, d.v2_mode));
+        if required.contains(&setting) {
+            s.apply(setting, res?);
+        } else if let Ok(v) = res {
             s.apply(setting, v);
         }
     }
-    s
+    Ok(s)
 }
 
 fn set_scroll(
@@ -707,7 +778,8 @@ fn set_scroll(
     if let Some((s, _)) = wanted.iter().find(|(s, _)| !d.has(*s)) {
         return Err(not_supported(def, s.name()));
     }
-    let read = |t: &mut dyn Transport| -> Result<ScrollState> { Ok(read_scroll(t, def, tid)) };
+    let required: Vec<Setting> = wanted.iter().map(|(s, _)| *s).collect();
+    let read = |t: &mut dyn Transport| -> Result<ScrollState> { read_scroll_for(t, def, tid, &required) };
     let wants = |s: &ScrollState| wanted.iter().all(|(setting, v)| s.byte(*setting) == Some(*v));
     let w = OnboardWrite {
         entry: JournalEntry::new(def, "scroll"),
@@ -1073,13 +1145,17 @@ fn actuation_write(
     }
 
     let before_by_id: HashMap<u8, ActuationThreshold> = before_map.clone();
+    let mut observed_map = before_map;
     let mut applied_keys: Vec<u8> = vec![];
     let mut unknown_keys: Vec<u8> = vec![];
     let mut partial_error: Option<String> = None;
-    let batches: Vec<&[KeyThreshold]> = changes.chunks(actuation::MAX_BATCH).collect();
+    let batch_reports: Vec<(&[KeyThreshold], Report)> = changes
+        .chunks(actuation::MAX_BATCH)
+        .map(|batch| Ok((batch, actuation::set_v3(tid, profile, batch)?)))
+        .collect::<Result<_>>()?;
     let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
 
-    for (idx, batch) in batches.iter().enumerate() {
+    for (idx, (batch, report)) in batch_reports.iter().enumerate() {
         let batch_ids: Vec<u8> = batch.iter().map(|e| e.key).collect();
         let batch_before: Vec<KeyThreshold> =
             batch.iter().map(|e| KeyThreshold { key: e.key, threshold: before_by_id[&e.key] }).collect();
@@ -1094,15 +1170,14 @@ fn actuation_write(
             if idx == 0 {
                 return Err(je);
             }
-            for rem in &batches[idx..] {
+            for (rem, _) in &batch_reports[idx..] {
                 unchanged_keys.extend(rem.iter().map(|e| e.key));
             }
             partial_error = Some(format!("journal backup failed before batch {}: {je:#}", idx + 1));
             break;
         }
 
-        let report = actuation::set_v3(tid, profile, batch)?;
-        let send_res = t.query_once(&report);
+        let send_res = t.query_once(report);
         match send_res {
             Err(QueryOnceError::BeforeSend(e)) => {
                 let outcome = ActuationBatchOutcome {
@@ -1118,14 +1193,15 @@ fn actuation_write(
                 if idx == 0 {
                     return Err(e);
                 }
-                for rem in &batches[idx..] {
+                for (rem, _) in &batch_reports[idx..] {
                     unchanged_keys.extend(rem.iter().map(|e| e.key));
                 }
                 partial_error = Some(format!("batch {} failed before sending: {e:#}", idx + 1));
                 break;
             }
             Err(QueryOnceError::AfterSend(e)) => {
-                let (b_app, b_unch, b_unk) = classify_batch_after_error(t, tid, profile, batch, &before_by_id);
+                let (b_app, b_unch, b_unk) =
+                    classify_batch_after_error(t, tid, profile, batch, &before_by_id, &mut observed_map);
                 let outcome = ActuationBatchOutcome {
                     applied: b_app.clone(),
                     unchanged: b_unch.clone(),
@@ -1139,7 +1215,7 @@ fn actuation_write(
                 applied_keys.extend(b_app);
                 unchanged_keys.extend(b_unch);
                 unknown_keys.extend(b_unk);
-                for rem in &batches[idx + 1..] {
+                for (rem, _) in &batch_reports[idx + 1..] {
                     unchanged_keys.extend(rem.iter().map(|e| e.key));
                 }
                 partial_error = Some(format!("batch {} write outcome uncertain: {e:#}", idx + 1));
@@ -1147,7 +1223,8 @@ fn actuation_write(
             }
             Ok(reply) => {
                 if let Err(echo_err) = actuation::parse_v3_set_reply(&reply, profile, batch) {
-                    let (b_app, b_unch, b_unk) = classify_batch_after_error(t, tid, profile, batch, &before_by_id);
+                    let (b_app, b_unch, b_unk) =
+                        classify_batch_after_error(t, tid, profile, batch, &before_by_id, &mut observed_map);
                     let outcome = ActuationBatchOutcome {
                         applied: b_app.clone(),
                         unchanged: b_unch.clone(),
@@ -1161,7 +1238,7 @@ fn actuation_write(
                     applied_keys.extend(b_app);
                     unchanged_keys.extend(b_unch);
                     unknown_keys.extend(b_unk);
-                    for rem in &batches[idx + 1..] {
+                    for (rem, _) in &batch_reports[idx + 1..] {
                         unchanged_keys.extend(rem.iter().map(|e| e.key));
                     }
                     partial_error = Some(format!("batch {} ACK verification failed: {echo_err:#}", idx + 1));
@@ -1169,6 +1246,7 @@ fn actuation_write(
                 }
                 match read_thresholds_batched(t, tid, profile, &batch_ids) {
                     Ok(rb) => {
+                        observed_map.extend(&rb);
                         let mut b_app = vec![];
                         let mut b_unch = vec![];
                         let mut b_unk = vec![];
@@ -1208,7 +1286,7 @@ fn actuation_write(
                             applied_keys.extend(b_app);
                             unchanged_keys.extend(b_unch);
                             unknown_keys.extend(b_unk);
-                            for rem in &batches[idx + 1..] {
+                            for (rem, _) in &batch_reports[idx + 1..] {
                                 unchanged_keys.extend(rem.iter().map(|e| e.key));
                             }
                             partial_error = Some(msg);
@@ -1227,7 +1305,7 @@ fn actuation_write(
                             State::Failed,
                         );
                         unknown_keys.extend(batch_ids);
-                        for rem in &batches[idx + 1..] {
+                        for (rem, _) in &batch_reports[idx + 1..] {
                             unchanged_keys.extend(rem.iter().map(|e| e.key));
                         }
                         partial_error = Some(format!("batch {} read-back failed: {re:#}", idx + 1));
@@ -1238,8 +1316,16 @@ fn actuation_write(
         }
     }
 
+    let final_map = match read_thresholds_batched(t, tid, profile, &target_ids) {
+        Ok(map) => map,
+        Err(re) => {
+            if partial_error.is_none() {
+                partial_error = Some(format!("final read-back failed: {re:#}"));
+            }
+            observed_map
+        }
+    };
     let verified = partial_error.is_none();
-    let final_map = read_thresholds_batched(t, tid, profile, &target_ids).unwrap_or_else(|_| before_map.clone());
     let final_orig = journal.actuation_originals(&def.id, profile, &final_map);
     let after_rows: Vec<KeyActuation> = targets
         .iter()
@@ -1281,11 +1367,13 @@ fn classify_batch_after_error(
     profile: u8,
     batch: &[KeyThreshold],
     before_by_id: &HashMap<u8, ActuationThreshold>,
+    observed_map: &mut HashMap<u8, ActuationThreshold>,
 ) -> (Vec<u8>, Vec<u8>, Vec<u8>) {
     let ids: Vec<u8> = batch.iter().map(|e| e.key).collect();
     let Ok(rb) = read_thresholds_batched(t, tid, profile, &ids) else {
         return (vec![], vec![], ids);
     };
+    observed_map.extend(&rb);
     let mut applied = vec![];
     let mut unchanged = vec![];
     let mut unknown = vec![];
@@ -1367,7 +1455,8 @@ fn write_key(
 ) -> Result<Outcome> {
     let report = at.km.set_report(tid, at.profile, at.key.id, at.layer, f)?;
     let read = |t: &mut dyn Transport| -> Result<KeyMapping> { read_key(t, tid, at) };
-    let mut entry = JournalEntry::new(def, "keymap");
+    let journal_cmd = if cmd == "keymap.reset" { "keymap.reset" } else { "keymap" };
+    let mut entry = JournalEntry::new(def, journal_cmd);
     (entry.profile, entry.key, entry.layer) = (Some(at.profile), Some(at.key.id), Some(at.layer));
     let tag = format!(" ({cmd})");
     let w = OnboardWrite {
@@ -1417,8 +1506,7 @@ fn read_oled(t: &mut dyn Transport, tid: u8) -> Result<OledState> {
     let mut any = false;
     for g in oled::STATE_GETTERS {
         if let Ok(reply) = query_read(t, &oled::get(tid, g)) {
-            s.apply(&reply);
-            any = true;
+            any |= s.apply(&reply);
         }
     }
     if !any {
@@ -2399,5 +2487,279 @@ mod tests {
         .unwrap();
         assert!(r.verified);
         assert_eq!(r.after[0].threshold, ActuationThreshold { release_raw: 42588, press_raw: 44226 });
+    }
+
+    #[test]
+    fn keymap_reset_refuses_hypershift_without_journal_and_does_not_toggle() {
+        let def = kb();
+        let mut dev = FakeDevice::keyboard();
+        let (j, path) = journal();
+        // Hypershift reset with no journal entry must refuse rather than fall back to Normal-layer default.
+        let fn_reset = cmd("keymap.reset", json!({"key": "P", "layer": "fn", "write": true}));
+        let err = go(&mut dev, &def, 0x1F, &fn_reset, &j).unwrap_err();
+        assert!(err.to_string().contains("hypershift"), "{err}");
+        assert!(dev.writes().is_empty());
+
+        // Normal-layer reset with no journal entry writes the device default and logs cmd = "keymap.reset",
+        // so a second reset does NOT treat the first reset's `before` as a user original.
+        dev.set_key(1, 26, 0, 17, &[4]);
+        let normal_reset = cmd("keymap.reset", json!({"key": "P", "write": true}));
+        let r1: WriteResult<KeyMapping> =
+            from_raw(go(&mut dev, &def, 0x1F, &normal_reset, &j).unwrap().result).unwrap();
+        assert_eq!(r1.after.function, Function::Key { modifiers: 0, usage: 0x13 });
+        let r2: WriteResult<KeyMapping> =
+            from_raw(go(&mut dev, &def, 0x1F, &normal_reset, &j).unwrap().result).unwrap();
+        assert!(r2.unchanged && r2.after.function == Function::Key { modifiers: 0, usage: 0x13 });
+        assert!(j.original(&def.id, 1, 26, Layer::Normal).is_none());
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn strict_readers_abort_pre_write_and_mark_failed_on_readback_error() {
+        struct FailGet {
+            inner: FakeDevice,
+            fail_match: (u8, u8),
+            after_writes: usize,
+            writes: usize,
+        }
+        impl Transport for FailGet {
+            fn query(&mut self, r: &Report) -> Result<proto::Reply> {
+                if !r.is_read_only() && r.class != 0x0F && (r.class, r.id) != (0x00, 0x04) {
+                    self.writes += 1;
+                }
+                if (r.class, r.id) == self.fail_match && self.writes >= self.after_writes {
+                    return Ok(proto::Reply {
+                        status: proto::Status::Fail,
+                        transaction_id: 0x1F,
+                        size: 0,
+                        class: r.class,
+                        id: r.id,
+                        raw: [0; proto::MAX_ARGS],
+                    });
+                }
+                self.inner.query(r)
+            }
+
+            fn query_once(&mut self, r: &Report) -> Result<proto::Reply, QueryOnceError> {
+                self.query(r).map_err(QueryOnceError::AfterSend)
+            }
+        }
+
+        let def = mouse();
+        let cases = [
+            ((0x00, 0x85), cmd("performance.set", json!({"poll_hz": 500, "write": true}))),
+            ((0x07, 0x83), cmd("power.set", json!({"idle_s": 600, "write": true}))),
+            ((0x02, 0x94), cmd("scroll.set", json!({"mode": "free_spin", "write": true}))),
+        ];
+
+        for (fail_match, c) in cases {
+            let (j, path) = journal();
+            // Pre-write read failure aborts before sending any setter.
+            let mut pre = FailGet { inner: FakeDevice::for_def(&def), fail_match, after_writes: 0, writes: 0 };
+            let mut pre_checks = Checks::new(&def);
+            if matches!(c, Command::ScrollSet(_)) {
+                pre_checks.run_all(&mut pre.inner, &def, 0x1F);
+            }
+            assert!(run(&mut pre, &def, 0x1F, &c, &j, &mut pre_checks).is_err());
+            assert!(pre.inner.setters().is_empty(), "{c:?} should not write on failed pre-read");
+
+            // Post-write read-back failure journals State::Failed and returns Err.
+            let mut post = FailGet { inner: FakeDevice::for_def(&def), fail_match, after_writes: 1, writes: 0 };
+            // Seed scroll check so scroll.set hits verified_write directly.
+            let mut checks = Checks::new(&def);
+            if matches!(c, Command::ScrollSet(_)) {
+                checks.run_all(&mut post.inner, &def, 0x1F);
+            }
+            assert!(run(&mut post, &def, 0x1F, &c, &j, &mut checks).is_err());
+            let last: JournalEntry =
+                serde_json::from_str(std::fs::read_to_string(&path).unwrap().lines().last().unwrap()).unwrap();
+            assert_eq!(last.state, State::Failed, "{c:?} should journal failed on read-back error");
+            let _ = std::fs::remove_file(path);
+        }
+    }
+
+    #[test]
+    fn actuation_final_readback_failure_reports_unverified_with_observed_values() {
+        struct FailFinalGet {
+            inner: FakeDevice,
+            gets_after_write: usize,
+            wrote: bool,
+        }
+        impl Transport for FailFinalGet {
+            fn query(&mut self, r: &Report) -> Result<proto::Reply> {
+                if (r.class, r.id) == (actuation::CLASS, actuation::GET_V3) && self.wrote {
+                    self.gets_after_write += 1;
+                    // First post-write GET_V3 is the per-batch read-back (succeeds); second is the final read-back.
+                    if self.gets_after_write >= 2 {
+                        return Ok(proto::Reply {
+                            status: proto::Status::Fail,
+                            transaction_id: 0x1F,
+                            size: 0,
+                            class: r.class,
+                            id: r.id,
+                            raw: [0; proto::MAX_ARGS],
+                        });
+                    }
+                }
+                if (r.class, r.id) == (actuation::CLASS, actuation::SET_V3) {
+                    self.wrote = true;
+                }
+                self.inner.query(r)
+            }
+
+            fn query_once(&mut self, r: &Report) -> Result<proto::Reply, QueryOnceError> {
+                if (r.class, r.id) == (actuation::CLASS, actuation::SET_V3) {
+                    self.wrote = true;
+                }
+                self.inner.query_once(r)
+            }
+        }
+
+        let def = huntsman();
+        let mut dev = FailFinalGet { inner: FakeDevice::for_def(&def), gets_after_write: 0, wrote: false };
+        let (j, path) = journal();
+        let mut checks = Checks::new(&def);
+        let out = run(
+            &mut dev,
+            &def,
+            0x1F,
+            &cmd("actuation.set", json!({"profile": 3, "keys": ["A"], "tenths": 15, "write": true})),
+            &j,
+            &mut checks,
+        )
+        .unwrap();
+        let r: ActuationWriteResult = from_raw(out.result).unwrap();
+        assert!(!r.verified);
+        assert!(r.partial_error.as_deref().unwrap().contains("final read-back failed"));
+        // Uses the per-batch verified read-back (1.5 mm) rather than stale before_map (1.2 mm).
+        assert_eq!(r.after[0].press_tenths, 15);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn actuation_journal_preserves_proven_original_and_fails_closed_on_malformed_failed_entry() {
+        let def = huntsman();
+        let (j, path) = journal();
+        let base_entry = |state: State, bid: &str, before: &str, after: &str| JournalEntry {
+            t: 1,
+            device: def.id.clone(),
+            cmd: "actuation".into(),
+            state,
+            profile: Some(3),
+            key: None,
+            layer: None,
+            batch_id: Some(bid.into()),
+            before: before.into(),
+            after: after.into(),
+        };
+
+        // Proven original for key 31 from a Done write, followed by a later Orphan on key 31.
+        let proven = ActuationThreshold { release_raw: 18018, press_raw: 19656 };
+        let changed = ActuationThreshold { release_raw: 22932, press_raw: 24570 };
+        j.record_strict(
+            &base_entry(State::Pending, "b1", r#"{"31":[18018,19656]}"#, r#"{"31":[22932,24570]}"#),
+            State::Pending,
+        )
+        .unwrap();
+        j.record_strict(
+            &base_entry(State::Done, "b1", r#"{"31":[18018,19656]}"#, r#"{"31":[22932,24570]}"#),
+            State::Done,
+        )
+        .unwrap();
+        j.record_strict(
+            &base_entry(State::Pending, "b2", r#"{"31":[22932,24570]}"#, r#"{"31":[26208,27846]}"#),
+            State::Pending,
+        )
+        .unwrap();
+
+        // Malformed Failed outcome for key 32 must fail closed (mark ambiguous, not silently ignore).
+        j.record_strict(
+            &base_entry(State::Pending, "b3", r#"{"32":[18018,19656]}"#, r#"{"32":[22932,24570]}"#),
+            State::Pending,
+        )
+        .unwrap();
+        j.record_strict(&base_entry(State::Failed, "b3", r#"{"32":[18018,19656]}"#, "not valid json"), State::Failed)
+            .unwrap();
+
+        let current = HashMap::from([(31u8, changed), (32u8, changed)]);
+        let orig = j.actuation_originals(&def.id, 3, &current);
+        assert_eq!(orig.originals.get(&31), Some(&proven));
+        assert!(!orig.ambiguous.contains(&31));
+        assert!(orig.ambiguous.contains(&32));
+        assert!(!orig.originals.contains_key(&32));
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn info_get_retries_when_keyboard_info_fails_transiently() {
+        struct TransientKbInfo {
+            inner: FakeDevice,
+            fail_once: bool,
+        }
+        impl Transport for TransientKbInfo {
+            fn query(&mut self, r: &Report) -> Result<proto::Reply> {
+                if (r.class, r.id) == (0x00, 0x86) && self.fail_once {
+                    self.fail_once = false;
+                    return Ok(proto::Reply {
+                        status: proto::Status::Fail,
+                        transaction_id: 0x1F,
+                        size: 0,
+                        class: 0x00,
+                        id: 0x86,
+                        raw: [0; proto::MAX_ARGS],
+                    });
+                }
+                self.inner.query(r)
+            }
+
+            fn query_once(&mut self, r: &Report) -> Result<proto::Reply, QueryOnceError> {
+                self.query(r).map_err(QueryOnceError::AfterSend)
+            }
+        }
+
+        let def = kb();
+        let mut dev = TransientKbInfo { inner: FakeDevice::keyboard(), fail_once: true };
+        let j = Journal { path: None };
+        let mut checks = Checks::new(&def);
+        let first: DeviceDetails =
+            from_raw(run(&mut dev, &def, 0x1F, &Command::InfoGet, &j, &mut checks).unwrap().result).unwrap();
+        assert!(first.firmware.is_some() && first.layout_code.is_none());
+        assert!(checks.details.is_none(), "incomplete keyboard info must not be cached");
+
+        let second: DeviceDetails =
+            from_raw(run(&mut dev, &def, 0x1F, &Command::InfoGet, &j, &mut checks).unwrap().result).unwrap();
+        assert_eq!(second.layout_code, Some(1));
+        assert!(checks.details.is_some(), "complete keyboard info should be cached");
+    }
+
+    #[test]
+    fn profile_dial_and_oled_reject_short_replies() {
+        struct EmptyOk;
+        impl Transport for EmptyOk {
+            fn query(&mut self, r: &Report) -> Result<proto::Reply> {
+                Ok(proto::Reply {
+                    status: proto::Status::Ok,
+                    transaction_id: 0x1F,
+                    size: 0,
+                    class: r.class,
+                    id: r.id,
+                    raw: [0; proto::MAX_ARGS],
+                })
+            }
+
+            fn query_once(&mut self, r: &Report) -> Result<proto::Reply, QueryOnceError> {
+                self.query(r).map_err(QueryOnceError::AfterSend)
+            }
+        }
+
+        let def = kb();
+        let j = Journal { path: None };
+        let mut checks = Checks::new(&def);
+        let mut t = EmptyOk;
+        assert!(run(&mut t, &def, 0x1F, &Command::ProfileList, &j, &mut checks).is_err());
+        assert!(run(&mut t, &def, 0x1F, &cmd("dial.get", json!({})), &j, &mut checks).is_err());
+        assert!(run(&mut t, &def, 0x1F, &Command::OledGet, &j, &mut checks).is_err());
+        assert!(run(&mut t, &def, 0x1F, &cmd("oled.set", json!({"brightness": 50, "write": true})), &j, &mut checks)
+            .is_err());
     }
 }
