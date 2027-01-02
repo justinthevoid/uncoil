@@ -2,13 +2,15 @@
 	// Saved looks: name the lighting on the desk, switch with a click, share a look as a file, and have one
 	// switch on while a program is in front (the engine does that; it never changes the config).
 	import { tick } from 'svelte';
+	import { fade } from 'svelte/transition';
 	import { Check, Download, FolderOpen, Plus, RefreshCw, SlidersHorizontal, Trash2, Undo2, X } from '@lucide/svelte';
 	import Workspace from '#lib/components/Workspace.svelte';
 	import LookSwatch from '#lib/components/LookSwatch.svelte';
 	import { daemon, exportLook, getDesk, readLook } from '#lib/api.ts';
 	import { joinWords } from '#lib/checks.ts';
 	import { errorText } from '#lib/daemon.svelte.ts';
-	import { addProgram, applyLook, deleteLook, describe, importLook, looksPage, MAX_NAME, removeProgram, renameLook, replaceLook, saveLook, shows, undo } from '#lib/looks.svelte.ts';
+	import { addProgram, applyLook, deleteLook, describe, findLook, freeName, importLook, looksPage, MAX_NAME, removeProgram, renameLook, replaceLook, replaceLookFromFile, saveLook, shows, undo } from '#lib/looks.svelte.ts';
+	import { ms } from '#lib/motion.ts';
 	import { pageTitle } from '#lib/pages.ts';
 	import { app, deskSources } from '#lib/state.svelte.ts';
 	import type { Config, DeskDevice, Look, OpenProgram } from '#lib/types.ts';
@@ -36,11 +38,19 @@
 	});
 
 	let result = $state<{ ok: boolean; text: string } | null>(null);
+	let savingFile = $state(false);
+	let pendingImport = $state<{ look: Look; existingName: string; newName: string } | null>(null);
 	let nameField: HTMLInputElement | undefined = $state();
+	let importNameField: HTMLInputElement | undefined = $state();
 	let picker: HTMLInputElement | undefined = $state();
+
+	const conflicting = $derived(pendingImport ? (findLook(config, pendingImport.existingName) ?? null) : null);
+	const importNewTrimmed = $derived(pendingImport?.newName.trim() ?? '');
+	const importNameConflict = $derived(pendingImport && importNewTrimmed ? (findLook(config, importNewTrimmed) ?? null) : null);
 
 	async function save() {
 		result = null;
+		pendingImport = null;
 		saveLook(config);
 		await tick();
 		nameField?.focus();
@@ -48,10 +58,16 @@
 	}
 
 	async function share(l: Look) {
+		if (savingFile) return;
+		savingFile = true;
+		result = null;
 		try {
-			result = { ok: true, text: `Saved to your Downloads folder as “${await exportLook($state.snapshot(l) as Look)}”.` };
+			const savedName = await exportLook($state.snapshot(l) as Look);
+			if (savedName !== null) result = { ok: true, text: `Saved as “${savedName}”.` };
 		} catch (e) {
 			result = { ok: false, text: errorText(e) };
+		} finally {
+			savingFile = false;
 		}
 	}
 
@@ -63,11 +79,51 @@
 		try {
 			// the engine refuses bigger files; don't read one to find out
 			if (file.size > 1024 * 1024) throw new Error("This file isn't an uncoil look.");
-			importLook(config, await readLook(await file.text()));
-			result = { ok: true, text: `Added ${looksPage.open}. Click it to put it on your desk.` };
+			const incoming = await readLook(await file.text());
+			const existing = findLook(config, incoming.name);
+			if (existing) {
+				result = null;
+				pendingImport = { look: incoming, existingName: existing.name, newName: freeName(config, incoming.name) };
+				await tick();
+				importNameField?.focus();
+				importNameField?.select();
+				return;
+			}
+			pendingImport = null;
+			const name = importLook(config, incoming);
+			result = { ok: true, text: `Added ${name}. Click it to put it on your desk.` };
 		} catch (err) {
 			result = { ok: false, text: errorText(err) };
 		}
+	}
+
+	function cancelImport() {
+		pendingImport = null;
+	}
+
+	function confirmReplaceImport() {
+		if (!pendingImport) return;
+		const { look: incoming, existingName } = pendingImport;
+		const target = findLook(config, existingName);
+		pendingImport = null;
+		if (target) {
+			replaceLookFromFile(config, target, incoming);
+			result = {
+				ok: true,
+				text: shows(config, target) ? `Replaced ${target.name}.` : `Replaced ${target.name}. Click it to put it on your desk.`
+			};
+		} else {
+			const name = importLook(config, incoming);
+			result = { ok: true, text: `Added ${name}. Click it to put it on your desk.` };
+		}
+	}
+
+	function confirmRenameImport(e: SubmitEvent) {
+		e.preventDefault();
+		if (!pendingImport || !importNewTrimmed || importNameConflict) return;
+		const name = importLook(config, pendingImport.look, importNewTrimmed);
+		pendingImport = null;
+		result = { ok: true, text: `Added ${name}. Click it to put it on your desk.` };
 	}
 
 	// ---- programs ---------------------------------------------------------------------------------
@@ -90,6 +146,8 @@
 	const bare = (p: string) => p.replace(/\.exe$/i, '');
 </script>
 
+<svelte:window onkeydown={(e) => { if (pendingImport && e.key === 'Escape') cancelImport(); }} />
+
 <Workspace title={pageTitle('looks')} subtitle="Lighting you've saved. Click a look to put it on your desk." panelLabel="Look details">
 	{#snippet tools()}
 		<input bind:this={picker} type="file" accept=".json" hidden onchange={load} />
@@ -104,6 +162,31 @@
 		</div>
 	{/if}
 	{#if result}<p class={['outcome', { bad: !result.ok }]} role={result.ok ? 'status' : 'alert'}>{result.text}</p>{/if}
+
+	{#if pendingImport}
+		<div class="conflict" role="region" aria-labelledby="import-conflict-title" in:fade={{ duration: ms(160) }}>
+			<div class="conflict-head">
+				<span class="conflict-swatch"><LookSwatch look={pendingImport.look} {desk} /></span>
+				<div class="conflict-copy">
+					<h2 id="import-conflict-title" class="section-title">A look named “{pendingImport.existingName}” already exists</h2>
+					<p class="hint">{describe(pendingImport.look)} · Replace its lighting{isMac ? '' : ' (its program rules stay)'}, or import this file under a new name.</p>
+				</div>
+			</div>
+			<form class="conflict-rename" onsubmit={confirmRenameImport}>
+				<input bind:this={importNameField} class="input" type="text" maxlength={MAX_NAME} bind:value={pendingImport.newName} aria-label="New look name" placeholder="New look name" />
+				<button type="submit" class="btn" disabled={!importNewTrimmed || !!importNameConflict}>Import with new name</button>
+			</form>
+			{#if importNameConflict}
+				<p class="hint conflict-warn" role="status">A look named “{importNameConflict.name}” already exists. Choose another name or replace it instead.</p>
+			{/if}
+			<div class="conflict-actions">
+				{#if conflicting}
+					<button type="button" class="btn-quiet" onclick={confirmReplaceImport}><RefreshCw size={14} />Replace existing</button>
+				{/if}
+				<button type="button" class="btn-quiet" onclick={cancelImport}>Cancel</button>
+			</div>
+		</div>
+	{/if}
 
 	{#if looks.length}
 		<ul class="cards">
@@ -167,7 +250,7 @@
 
 				<div class="actions">
 					<button type="button" class="btn-quiet" disabled={shows(config, open)} title={shows(config, open) ? 'Your desk already shows this look' : undefined} onclick={() => { result = null; if (open) replaceLook(config, open); }}><RefreshCw size={14} />Replace with current lighting</button>
-					<button type="button" class="btn-quiet" onclick={() => open && share(open)}><Download size={14} />Save as a file to share</button>
+					<button type="button" class="btn-quiet" disabled={savingFile} onclick={() => open && share(open)}><Download size={14} />Save as a file to share</button>
 					<button type="button" class="btn-quiet" onclick={() => { result = null; if (open) deleteLook(config, open); }}><Trash2 size={14} />Delete</button>
 				</div>
 				<p class="hint">A shared file holds the name and the lighting{isMac ? '' : ', not your programs'}.</p>
@@ -286,6 +369,44 @@
 		margin-right: auto;
 		min-width: 0;
 		overflow-wrap: anywhere;
+	}
+	.conflict {
+		display: grid;
+		gap: 12px;
+		padding: 14px;
+		border: var(--hair-strong);
+		border-radius: var(--radius-lg);
+		background: var(--color-surface);
+	}
+	.conflict-head {
+		display: flex;
+		align-items: center;
+		gap: 12px;
+		min-width: 0;
+	}
+	.conflict-swatch {
+		display: block;
+		flex: none;
+		width: 88px;
+		height: 52px;
+	}
+	.conflict-copy {
+		display: grid;
+		gap: 3px;
+		min-width: 0;
+		overflow-wrap: anywhere;
+	}
+	.conflict-rename {
+		gap: 8px;
+	}
+	.conflict-actions {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 8px;
+	}
+	.conflict-warn {
+		color: var(--color-warn);
 	}
 	.empty {
 		max-width: 52ch;

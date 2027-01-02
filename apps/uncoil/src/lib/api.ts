@@ -15,8 +15,8 @@ async function invoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T
 
 export const getConfig = () => invoke<Config>('get_config');
 export const saveConfig = (config: Config) => invoke<void>('save_config', { config });
-/** Save a look as a file in the Downloads folder; resolves to the file's name. */
-export const exportLook = (look: Look) => invoke<string>('export_look', { look });
+/** Prompt for where to save a look file; resolves to the chosen file name, or `null` if cancelled. */
+export const exportLook = (look: Look) => invoke<string | null>('export_look', { look });
 /** Check a shared look file's text; rejects with plain words when it can't be used. */
 export const readLook = (text: string) => invoke<Look>('read_look', { text });
 /** `connected`: ids of connected devices, so experimental devices with a layout join the desk. */

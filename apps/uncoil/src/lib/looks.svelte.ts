@@ -51,10 +51,15 @@ export function applyLook(c: Config, l: Look) {
 	Object.assign(c, lighting(l));
 }
 
+const sameName = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
+
+/** Find an existing look by name (ignoring case and outer spaces). */
+export const findLook = (c: Config, name: string): Look | undefined => (c.looks ?? []).find((l) => sameName(l.name, name));
+
 /** A name no other look has: "Fire", then "Fire 2", … */
 export function freeName(c: Config, wanted: string, self?: Look): string {
 	const base = wanted.trim().slice(0, MAX_NAME).trim() || 'Look';
-	const taken = (n: string) => (c.looks ?? []).some((l) => l !== self && l.name.toLowerCase() === n.toLowerCase());
+	const taken = (n: string) => (c.looks ?? []).some((l) => l !== self && sameName(l.name, n));
 	let name = base;
 	for (let i = 2; taken(name); i++) name = `${base.slice(0, MAX_NAME - 4).trim()} ${i}`;
 	return name;
@@ -79,8 +84,19 @@ export function saveLook(c: Config) {
 	add(c, { name: freeName(c, effectInfo(base)?.label ?? 'Look'), ...lighting(c) });
 }
 
-/** Add a look from a file. It isn't used until you choose it. */
-export const importLook = (c: Config, l: Look) => add(c, { ...l, name: freeName(c, l.name) });
+/** Add a look from a file, optionally under a chosen name. It isn't used until you choose it. */
+export function importLook(c: Config, l: Look, wantedName = l.name): string {
+	const name = freeName(c, wantedName);
+	add(c, { ...l, name });
+	return name;
+}
+
+/** Replace an existing look's lighting with one from a file, keeping its name and program rules. */
+export function replaceLookFromFile(c: Config, existing: Look, incoming: Look) {
+	remember(c, `Replaced ${existing.name} from a file.`);
+	Object.assign(existing, lighting(incoming));
+	looksPage.open = existing.name;
+}
 
 /** Make a look what the desk shows now. */
 export function replaceLook(c: Config, l: Look) {

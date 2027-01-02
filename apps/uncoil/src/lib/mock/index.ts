@@ -140,8 +140,14 @@ export async function mockInvoke<T>(cmd: string, args: Record<string, unknown> =
 		case 'save_config':
 			stored = structuredClone(config!);
 			return undefined as T;
-		case 'export_look':
-			return `uncoil ${(args.look as Look).name}.look.json` as T;
+		case 'export_look': {
+			const name = `uncoil ${(args.look as Look).name}.look.json`;
+			if (typeof window !== 'undefined' && typeof window.prompt === 'function') {
+				const picked = window.prompt('Save look as', name)?.trim();
+				return (picked ? picked : null) as T;
+			}
+			return name as T;
+		}
 		case 'read_look': {
 			// the real check is uncoil_core::look::Look::from_file
 			let file: Partial<Look> & { uncoil_look?: number } = {};

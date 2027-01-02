@@ -101,31 +101,44 @@ fn save_config(app: tauri::AppHandle, seen: tauri::State<ConfigSeen>, config: Co
     Ok(())
 }
 
-/// Save a look as a file in the Downloads folder and show it there. Returns the file's name.
+/// Ask where to save a look file (pre-filled with its default name) and write it there.
+/// Returns the chosen file name, or `None` if the save dialog was cancelled.
 #[tauri::command]
-fn export_look(app: tauri::AppHandle, look: Look) -> Result<String, String> {
+async fn export_look(
+    app: tauri::AppHandle,
+    window: tauri::WebviewWindow,
+    look: Look,
+) -> Result<Option<String>, String> {
     use tauri::Manager;
-    let dir = app.path().download_dir().map_err(|e| format!("Couldn't find your Downloads folder ({e})."))?;
-    let path = write_new(&dir, &look.file_name(), &look.to_file())
-        .map_err(|e| format!("Couldn't save to {}: {e}.", dir.display()))?;
-    // the file is there either way
-    let _ = tauri_plugin_opener::reveal_item_in_dir(&path);
-    Ok(path.file_name().unwrap_or_default().to_string_lossy().into_owned())
-}
+    use tauri_plugin_dialog::{DialogExt, FilePath};
 
-/// Write a new file, never over one that is there: `name.look.json`, then `name (2).look.json`, …
-fn write_new(dir: &std::path::Path, name: &str, text: &str) -> std::io::Result<std::path::PathBuf> {
-    use std::io::Write;
-    let stem = name.strip_suffix(".look.json").unwrap_or(name);
-    let mut n = 1;
-    loop {
-        let path = dir.join(if n == 1 { name.to_string() } else { format!("{stem} ({n}).look.json") });
-        match std::fs::File::create_new(&path) {
-            Ok(mut f) => return f.write_all(text.as_bytes()).map(|()| path),
-            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && n < 1000 => n += 1,
-            Err(e) => return Err(e),
+    let (tx, mut rx) = tauri::async_runtime::channel::<Option<FilePath>>(1);
+    let mut dialog = app
+        .dialog()
+        .file()
+        .set_title("Save look")
+        .set_file_name(look.file_name())
+        .add_filter("uncoil look", &["json"])
+        .set_parent(&window);
+    if let Ok(dir) = app.path().download_dir() {
+        if dir.is_dir() {
+            dialog = dialog.set_directory(dir);
         }
     }
+    dialog.save_file(move |picked| {
+        let _ = tx.try_send(picked);
+    });
+    let Some(picked) = rx.recv().await.flatten() else {
+        return Ok(None);
+    };
+    let path = picked.into_path().map_err(|e| format!("Couldn't save to that location: {e}."))?;
+    write_look_file(&path, &look.to_file()).map_err(|e| format!("Couldn't save {}: {e}.", path.display()))?;
+    Ok(Some(path.file_name().unwrap_or_default().to_string_lossy().into_owned()))
+}
+
+/// Write a look file to the path chosen in the save dialog.
+fn write_look_file(path: &std::path::Path, text: &str) -> std::io::Result<()> {
+    std::fs::write(path, text)
 }
 
 /// Check a shared look file's text; the window adds the look to its config.
@@ -287,6 +300,7 @@ fn main() {
         // shows the running window instead of starting another copy.
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| tray::open_window(app)))
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, Some(vec![TRAY_ARG])))
         .manage(AppState { settings: Mutex::new(AppSettings::load()) })
@@ -457,13 +471,22 @@ mod tests {
     }
 
     #[test]
-    fn a_saved_look_never_replaces_a_file() {
+    fn write_look_file_writes_and_updates_chosen_path() {
         let dir = std::env::temp_dir().join(format!("uncoil-gui-looks-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let first = write_new(&dir, "uncoil Night.look.json", "1").unwrap();
-        let second = write_new(&dir, "uncoil Night.look.json", "2").unwrap();
-        assert_eq!(second.file_name().unwrap(), "uncoil Night (2).look.json");
-        assert_eq!(std::fs::read_to_string(first).unwrap(), "1");
+        let path = dir.join("uncoil Night.look.json");
+        let first = Look {
+            name: "Night".into(),
+            effect: uncoil_core::effect::Effect::Static { color: uncoil_core::color::Rgb(1, 2, 3) },
+            brightness: 0.5,
+            saturation: 0.8,
+            programs: Vec::new(),
+        };
+        let second = Look { name: "Day".into(), brightness: 1.0, ..first.clone() };
+        write_look_file(&path, &first.to_file()).unwrap();
+        assert_eq!(Look::from_file(&std::fs::read_to_string(&path).unwrap()), Ok(first));
+        write_look_file(&path, &second.to_file()).unwrap();
+        assert_eq!(Look::from_file(&std::fs::read_to_string(&path).unwrap()), Ok(second));
         let _ = std::fs::remove_dir_all(dir);
     }
 
