@@ -118,6 +118,12 @@ pub fn is_transient_io_error(e: &anyhow::Error) -> bool {
     {
         return false;
     }
+    if let hidapi::HidError::IoError { error: io } = error {
+        // 121 = ERROR_SEM_TIMEOUT on Windows.
+        if io.kind() == std::io::ErrorKind::TimedOut || io.raw_os_error() == Some(121) {
+            return true;
+        }
+    }
     [
         "0xe00002d6",
         "i/o timeout",
@@ -129,6 +135,7 @@ pub fn is_transient_io_error(e: &anyhow::Error) -> bool {
         "0xe0004051",
         "transaction timed out",
         "semaphore timeout",
+        "waittimedout",
     ]
     .iter()
     .any(|p| s.contains(p))
@@ -183,7 +190,7 @@ impl LiveDevice {
         if !self.def.streams_frames() {
             let reply = self.query(&proto::get_device_mode(tid))?;
             if reply.status == Status::Ok && reply.raw[0] != DeviceMode::Normal as u8 {
-                self.ask(&proto::set_device_mode(tid, DeviceMode::Normal))?;
+                return self.ask(&proto::set_device_mode(tid, DeviceMode::Normal));
             }
             return Ok(reply.status);
         }
@@ -228,8 +235,8 @@ impl LiveDevice {
             sleep(if read == 0 { first } else { ASK_POLL });
             let mut buf = [0u8; WIRE_LEN];
             buf[0] = report_id;
-            dev.get_feature_report(&mut buf)?;
-            Ok(buf)
+            let n = dev.get_feature_report(&mut buf)?;
+            Ok((n == WIRE_LEN).then_some(buf))
         })
     }
 
@@ -241,26 +248,25 @@ impl LiveDevice {
             self.dev.send_feature_report(&wire)?;
             return Ok(());
         }
-        let mut buf = [0u8; WIRE_LEN];
-        for _ in 0..4 {
-            self.dev.send_feature_report(&wire)?;
-            sleep(self.reply_wait(Duration::from_millis(1)));
-            buf[0] = self.endpoint.report_id;
-            self.dev.get_feature_report(&mut buf)?;
-            match proto::reply_status(&buf) {
-                Status::Busy => {
-                    self.busy_retries += 1;
-                    sleep(Duration::from_millis(2));
-                }
-                Status::Ok => return Ok(()),
-                _ => {
-                    self.errors += 1;
-                    return Ok(());
-                }
-            }
-        }
-        self.errors += 1;
-        Ok(())
+        let first = self.reply_wait(Duration::from_millis(1));
+        let (dev, report_id) = (&self.dev, self.endpoint.report_id);
+        send_acked(
+            r,
+            &mut self.busy_retries,
+            &mut self.errors,
+            || {
+                dev.send_feature_report(&wire)?;
+                Ok(())
+            },
+            |poll| {
+                sleep(if poll == 0 { first } else { Duration::from_millis(1) });
+                let mut buf = [0u8; WIRE_LEN];
+                buf[0] = report_id;
+                let n = dev.get_feature_report(&mut buf)?;
+                Ok((n == WIRE_LEN).then_some(buf))
+            },
+            || sleep(Duration::from_millis(2)),
+        )
     }
 
     /// Upload one full frame, joining the process's turn on the Razer device lock for each report (see
@@ -302,12 +308,13 @@ impl LiveDevice {
     fn query_unlocked(&mut self, r: &Report) -> Result<Reply> {
         let wire = self.endpoint.wire(r);
         let mut buf = [0u8; WIRE_LEN];
-        let mut last = None;
+        let mut last_matching = None;
         let first = self.reply_wait(Duration::from_millis(2));
         for attempt in 0..4u64 {
             self.dev.send_feature_report(&wire)?;
             for read in 0..6u64 {
-                sleep(first + Duration::from_millis(2 * read + 4 * attempt));
+                sleep(if read == 0 { first } else { Duration::from_millis(2 * read + 4 * attempt) });
+                buf.fill(0);
                 buf[0] = self.endpoint.report_id;
                 let n = self.dev.get_feature_report(&mut buf)?;
                 if n != WIRE_LEN {
@@ -317,23 +324,22 @@ impl LiveDevice {
                 let Some(reply) = Reply::parse(&buf[..n]) else {
                     continue;
                 };
-                if !reply.answers(r) {
+                if !reply_matches_request(r, &reply) {
                     // still the previous command's reply (or another program's): read again, then resend
-                    last = Some(reply);
                     continue;
                 }
                 // busy, or not processed yet (status still "new"): read again
                 if matches!(reply.status, Status::Busy | Status::New) {
                     self.busy_retries += 1;
-                    last = Some(reply);
+                    last_matching = Some(reply);
                     continue;
                 }
                 return Ok(reply);
             }
         }
-        match last {
-            Some(reply) if reply.answers(r) => Ok(reply),
-            _ => anyhow::bail!("no reply to {:02X}/{:02X} from {}", r.class, r.id, self.def.name),
+        match last_matching {
+            Some(reply) => Ok(reply),
+            None => anyhow::bail!("no reply to {:02X}/{:02X} from {}", r.class, r.id, self.def.name),
         }
     }
 
@@ -359,11 +365,12 @@ impl LiveDevice {
         loop {
             sleep(wait);
             wait = Duration::from_millis(5);
+            buf.fill(0);
             buf[0] = self.endpoint.report_id;
             let n = self.dev.get_feature_report(&mut buf).map_err(|e| QueryOnceError::AfterSend(e.into()))?;
             if n == WIRE_LEN {
                 if let Some(reply) = Reply::parse(&buf[..n]) {
-                    if reply.answers(r) {
+                    if reply_matches_request(r, &reply) {
                         if matches!(reply.status, Status::Busy | Status::New) {
                             self.busy_retries += 1;
                         } else {
@@ -384,11 +391,88 @@ impl LiveDevice {
     }
 }
 
+/// Check that `reply` answers `request`, and for `Status::Ok` on commands that echo request identifiers
+/// (verified against `docs/PROTOCOL.md`, `uncoil-core::features`, and `fake.rs`), verify those echoed bytes
+/// so a stale reply to an earlier call of the same command cannot pass for this one.
+fn reply_matches_request(request: &Report, reply: &Reply) -> bool {
+    if !reply.answers(request) {
+        return false;
+    }
+    if reply.status != Status::Ok {
+        return true;
+    }
+    match (request.class, request.id) {
+        (0x02, 0x99) if request.args.len() >= 7 && (request.args.len() - 2) % 5 == 0 => {
+            if reply.args().len() < request.args.len()
+                || reply.raw[0] != request.args[0]
+                || reply.raw[1] != request.args[1]
+            {
+                return false;
+            }
+            let count = (request.args.len() - 2) / 5;
+            (0..count).all(|i| reply.raw[2 + 5 * i] == request.args[2 + 5 * i])
+        }
+        (0x02, 0x19) if !request.args.is_empty() => {
+            reply.args().len() >= request.args.len() && reply.raw[..request.args.len()] == request.args[..]
+        }
+        // Mice always echo layer 0 even for Hypershift requests, so match profile and key id only.
+        (0x02, 0x8D | 0x8C) if request.args.len() >= 2 => {
+            reply.raw[0] == request.args[0] && reply.raw[1] == request.args[1]
+        }
+        (0x06, 0x8B | 0x88) if request.args.len() >= 2 => reply.raw[..2] == request.args[..2],
+        (0x06, 0x89) if request.args.len() >= 7 => reply.raw[..7] == request.args[..7],
+        (0x06, 0x8C) if request.args.len() >= 4 => reply.raw[..4] == request.args[..4],
+        (0x02, 0x94 | 0xB0 | 0x96 | 0x97) if !request.args.is_empty() => reply.raw[0] == request.args[0],
+        (0x17, 0x80) if !request.args.is_empty() => reply.raw[0] == request.args[0],
+        _ => true,
+    }
+}
+
 /// Reads [`LiveDevice::ask`] makes before giving up, without resending: the reply wait, then [`ASK_POLL`]
 /// between reads. The whole exchange holds the shared device lock, which OpenRGB waits about 25 ms for: about
 /// 10 ms wired, the reply wait plus 6 ms on a wireless receiver.
 const ASK_READS: u64 = 4;
 const ASK_POLL: Duration = Duration::from_millis(2);
+const SEND_ACK_ATTEMPTS: u64 = 4;
+const SEND_ACK_POLLS: u64 = 2;
+
+/// Send an acknowledged report, retrying on `Busy`, `New`, short reads, or mismatched replies.
+fn send_acked(
+    r: &Report,
+    busy_retries: &mut u64,
+    errors: &mut u64,
+    mut send: impl FnMut() -> Result<()>,
+    mut read: impl FnMut(u64) -> Result<Option<[u8; WIRE_LEN]>>,
+    mut backoff: impl FnMut(),
+) -> Result<()> {
+    for attempt in 0..SEND_ACK_ATTEMPTS {
+        send()?;
+        for poll in 0..SEND_ACK_POLLS {
+            let Some(buf) = read(poll)? else { continue };
+            let Some(reply) = Reply::parse(&buf) else { continue };
+            if !reply.answers(r) {
+                continue;
+            }
+            match reply.status {
+                Status::Ok => return Ok(()),
+                Status::New => *busy_retries += 1,
+                Status::Busy => {
+                    *busy_retries += 1;
+                    break;
+                }
+                _ => {
+                    *errors += 1;
+                    return Ok(());
+                }
+            }
+        }
+        if attempt + 1 < SEND_ACK_ATTEMPTS {
+            backoff();
+        }
+    }
+    *errors += 1;
+    Ok(())
+}
 
 /// Read up to `reads` replies (`read(n)` waits and returns the n-th) and return the status of the first one
 /// that answers `r` and is no longer `new`. Right after a request the device may still show the previous
@@ -399,11 +483,12 @@ fn settle(
     r: &Report,
     reads: u64,
     busy_retries: &mut u64,
-    mut read: impl FnMut(u64) -> Result<[u8; WIRE_LEN]>,
+    mut read: impl FnMut(u64) -> Result<Option<[u8; WIRE_LEN]>>,
 ) -> Result<Status> {
     for n in 0..reads {
-        let Some(reply) = Reply::parse(&read(n)?) else { continue };
-        if !reply.answers(r) {
+        let Some(buf) = read(n)? else { continue };
+        let Some(reply) = Reply::parse(&buf) else { continue };
+        if !reply_matches_request(r, &reply) {
             continue;
         }
         match reply.status {
@@ -451,7 +536,7 @@ mod tests {
     }
 
     /// Feed `settle` these buffers in order; returns (status, busy retries, reads made).
-    fn settle_with(r: &Report, replies: &[[u8; WIRE_LEN]]) -> (Status, u64, u64) {
+    fn settle_with(r: &Report, replies: &[Option<[u8; WIRE_LEN]>]) -> (Status, u64, u64) {
         let (mut busy, mut reads) = (0, 0);
         let st = settle(r, ASK_READS, &mut busy, |n| {
             reads += 1;
@@ -461,42 +546,198 @@ mod tests {
         (st, busy, reads)
     }
 
+    fn reply_args(class: u8, id: u8, status: Status, args: &[u8]) -> Reply {
+        let mut raw = [0u8; proto::MAX_ARGS];
+        raw[..args.len()].copy_from_slice(args);
+        Reply { status, transaction_id: 0x1F, size: args.len() as u8, class, id, raw }
+    }
+
     #[test]
     fn ask_waits_past_the_previous_commands_reply_and_new() {
         let mode = proto::set_device_mode(0x1F, DeviceMode::Normal);
         let effect = proto::effect_custom_frame(0x1F);
-        let seen = [reply(&mode, Status::Ok), reply(&effect, Status::New), reply(&effect, Status::Ok)];
+        let seen =
+            [Some(reply(&mode, Status::Ok)), Some(reply(&effect, Status::New)), Some(reply(&effect, Status::Ok))];
         assert_eq!(settle_with(&effect, &seen), (Status::Ok, 1, 3));
+    }
+
+    #[test]
+    fn ask_skips_short_reads() {
+        let effect = proto::effect_custom_frame(0x1F);
+        assert_eq!(settle_with(&effect, &[None, Some(reply(&effect, Status::Ok))]), (Status::Ok, 0, 2));
+        assert_eq!(settle_with(&effect, &[None]), (Status::New, 0, ASK_READS));
     }
 
     #[test]
     fn ask_never_takes_another_commands_ok_for_its_answer() {
         let mode = proto::set_device_mode(0x1F, DeviceMode::Normal);
         let effect = proto::effect_custom_frame(0x1F);
-        assert_eq!(settle_with(&effect, &[reply(&mode, Status::Ok)]), (Status::New, 0, ASK_READS));
+        assert_eq!(settle_with(&effect, &[Some(reply(&mode, Status::Ok))]), (Status::New, 0, ASK_READS));
         // never processed in time: new, so prepare() is tried again
-        assert_eq!(settle_with(&effect, &[reply(&effect, Status::New)]), (Status::New, ASK_READS, ASK_READS));
+        assert_eq!(settle_with(&effect, &[Some(reply(&effect, Status::New))]), (Status::New, ASK_READS, ASK_READS));
     }
 
     #[test]
     fn ask_returns_busy_at_once_for_a_resend() {
         let effect = proto::effect_custom_frame(0x1F);
-        assert_eq!(settle_with(&effect, &[reply(&effect, Status::Busy)]), (Status::Busy, 1, 1));
+        assert_eq!(settle_with(&effect, &[Some(reply(&effect, Status::Busy))]), (Status::Busy, 1, 1));
     }
 
     #[test]
     fn ask_returns_a_final_status_at_once() {
         // the HyperSpeed dongle with its mouse on the cable: "not here yet", after one read
         let mode = proto::set_device_mode(0x1F, DeviceMode::Normal);
-        assert_eq!(settle_with(&mode, &[reply(&mode, Status::Timeout)]), (Status::Timeout, 0, 1));
+        assert_eq!(settle_with(&mode, &[Some(reply(&mode, Status::Timeout))]), (Status::Timeout, 0, 1));
+    }
+
+    #[test]
+    fn send_acked_retries_new_busy_short_and_mismatched_replies() {
+        let row = proto::custom_frame_row(0x1F, 0, 0, &[[1, 2, 3]]).unwrap();
+        let other = proto::effect_custom_frame(0x1F);
+
+        let run = |seq: &[Option<[u8; WIRE_LEN]>]| {
+            let (mut busy, mut errors, mut sends, mut reads, mut backoffs) = (0, 0, 0, 0, 0);
+            send_acked(
+                &row,
+                &mut busy,
+                &mut errors,
+                || {
+                    sends += 1;
+                    Ok(())
+                },
+                |_| {
+                    let out = seq[reads.min(seq.len() - 1)];
+                    reads += 1;
+                    Ok(out)
+                },
+                || backoffs += 1,
+            )
+            .unwrap();
+            (busy, errors, sends, reads, backoffs)
+        };
+
+        // Status::New retries within the poll loop and succeeds on the second read.
+        assert_eq!(run(&[Some(reply(&row, Status::New)), Some(reply(&row, Status::Ok))]), (1, 0, 1, 2, 0));
+        // Short read and another command's Ok are skipped before the matching Ok arrives.
+        assert_eq!(run(&[None, Some(reply(&other, Status::Ok)), Some(reply(&row, Status::Ok))]), (0, 0, 2, 3, 1));
+        // Busy breaks out to backoff and resend.
+        assert_eq!(run(&[Some(reply(&row, Status::Busy)), Some(reply(&row, Status::Ok))]), (1, 0, 2, 2, 1));
+        // Fail stops immediately and records one error.
+        assert_eq!(run(&[Some(reply(&row, Status::Fail))]), (0, 1, 1, 1, 0));
+        // Exhausting all attempts on New records one error without trailing backoff.
+        assert_eq!(
+            run(&[Some(reply(&row, Status::New))]),
+            (
+                SEND_ACK_ATTEMPTS * SEND_ACK_POLLS,
+                1,
+                SEND_ACK_ATTEMPTS,
+                (SEND_ACK_ATTEMPTS * SEND_ACK_POLLS) as usize,
+                SEND_ACK_ATTEMPTS - 1
+            )
+        );
+    }
+
+    #[test]
+    fn reply_matches_request_verifies_echoed_identifiers() {
+        // Wrong class/id always rejected.
+        let r = Report::sized(0x1F, 2, 0x17, 0x80, &[1]);
+        assert!(!reply_matches_request(&r, &reply_args(0x17, 0x81, Status::Ok, &[1])));
+
+        // Non-Ok statuses match with empty/zeroed args.
+        for st in [Status::Fail, Status::Timeout, Status::Unsupported, Status::Busy, Status::New] {
+            let get = Report::sized(0x1F, 7, 0x02, 0x99, &[0, 3, 75, 0, 0, 0, 0]);
+            assert!(reply_matches_request(&get, &reply_args(0x02, 0x99, st, &[])));
+        }
+
+        // Actuation get (02/99): mode, profile, key order, and declared size.
+        let act_get = Report::sized(0x1F, 12, 0x02, 0x99, &[0, 3, 75, 0, 0, 0, 0, 31, 0, 0, 0, 0]);
+        assert!(reply_matches_request(
+            &act_get,
+            &reply_args(0x02, 0x99, Status::Ok, &[0, 3, 75, 0x46, 0x62, 0x4C, 0xC8, 31, 0x46, 0x62, 0x4C, 0xC8])
+        ));
+        assert!(!reply_matches_request(
+            &act_get,
+            &reply_args(0x02, 0x99, Status::Ok, &[1, 3, 75, 0, 0, 0, 0, 31, 0, 0, 0, 0])
+        ));
+        assert!(!reply_matches_request(
+            &act_get,
+            &reply_args(0x02, 0x99, Status::Ok, &[0, 2, 75, 0, 0, 0, 0, 31, 0, 0, 0, 0])
+        ));
+        assert!(!reply_matches_request(
+            &act_get,
+            &reply_args(0x02, 0x99, Status::Ok, &[0, 3, 31, 0, 0, 0, 0, 75, 0, 0, 0, 0])
+        ));
+        assert!(!reply_matches_request(&act_get, &reply_args(0x02, 0x99, Status::Ok, &[0, 3, 75, 0, 0, 0, 0])));
+
+        // Actuation set (02/19): exact payload echo.
+        let act_set = Report::sized(0x1F, 7, 0x02, 0x19, &[0, 3, 75, 0x4C, 0xC8, 0x53, 0x2E]);
+        assert!(reply_matches_request(
+            &act_set,
+            &reply_args(0x02, 0x19, Status::Ok, &[0, 3, 75, 0x4C, 0xC8, 0x53, 0x2E])
+        ));
+        assert!(!reply_matches_request(
+            &act_set,
+            &reply_args(0x02, 0x19, Status::Ok, &[0, 3, 75, 0x4C, 0xC8, 0x53, 0x2F])
+        ));
+        assert!(!reply_matches_request(&act_set, &reply_args(0x02, 0x19, Status::Ok, &[0, 3, 75, 0x4C, 0xC8, 0x53])));
+
+        // Keymap get (02/8D, 02/8C): profile + key id only (layer ignored for mice).
+        for id in [0x8D, 0x8C] {
+            let km = Report::sized(0x1F, 0x50, 0x02, id, &[1, 26, 1]);
+            assert!(reply_matches_request(&km, &reply_args(0x02, id, Status::Ok, &[1, 26, 0, 2, 2, 0, 0x46])));
+            assert!(!reply_matches_request(&km, &reply_args(0x02, id, Status::Ok, &[2, 26, 1, 2, 2, 0, 0x46])));
+            assert!(!reply_matches_request(&km, &reply_args(0x02, id, Status::Ok, &[1, 27, 1, 2, 2, 0, 0x46])));
+        }
+
+        // Macros: 06/8B (start), 06/88 (id), 06/89 (id + offset + len), 06/8C (id + offset).
+        let ids = Report::sized(0x1F, 8, 0x06, 0x8B, &[0, 32]);
+        assert!(reply_matches_request(&ids, &reply_args(0x06, 0x8B, Status::Ok, &[0, 32, 0, 1, 0, 5])));
+        assert!(!reply_matches_request(&ids, &reply_args(0x06, 0x8B, Status::Ok, &[0, 0, 0, 1, 0, 5])));
+
+        let size = Report::sized(0x1F, 6, 0x06, 0x88, &[0, 7]);
+        assert!(reply_matches_request(&size, &reply_args(0x06, 0x88, Status::Ok, &[0, 7, 0, 0, 0, 12])));
+        assert!(!reply_matches_request(&size, &reply_args(0x06, 0x88, Status::Ok, &[0, 8, 0, 0, 0, 12])));
+
+        let data = Report::sized(0x1F, 11, 0x06, 0x89, &[0, 7, 0, 0, 0, 64, 4]);
+        assert!(reply_matches_request(&data, &reply_args(0x06, 0x89, Status::Ok, &[0, 7, 0, 0, 0, 64, 4, 1, 2, 3, 4])));
+        assert!(!reply_matches_request(&data, &reply_args(0x06, 0x89, Status::Ok, &[0, 7, 0, 0, 0, 0, 4, 1, 2, 3, 4])));
+        assert!(!reply_matches_request(&data, &reply_args(0x06, 0x89, Status::Ok, &[0, 7, 0, 0, 0, 64, 2, 1, 2])));
+
+        let hdr = Report::sized(0x1F, 10, 0x06, 0x8C, &[0, 7, 0, 64]);
+        assert!(reply_matches_request(&hdr, &reply_args(0x06, 0x8C, Status::Ok, &[0, 7, 0, 64, 0, 250, 1, 2, 3, 4])));
+        assert!(!reply_matches_request(&hdr, &reply_args(0x06, 0x8C, Status::Ok, &[0, 7, 0, 0, 0, 250, 1, 2, 3, 4])));
+
+        // Scroll getters (02/94, 02/B0, 02/96, 02/97): VARSTORE byte.
+        for id in [0x94, 0xB0, 0x96, 0x97] {
+            let sc = Report::sized(0x1F, 2, 0x02, id, &[1]);
+            assert!(reply_matches_request(&sc, &reply_args(0x02, id, Status::Ok, &[1, 0])));
+            assert!(!reply_matches_request(&sc, &reply_args(0x02, id, Status::Ok, &[0, 0])));
+        }
+
+        // Dial get (17/80): profile byte.
+        let dial = Report::sized(0x1F, 4, 0x17, 0x80, &[2]);
+        assert!(reply_matches_request(&dial, &reply_args(0x17, 0x80, Status::Ok, &[2, 0, 0, 0])));
+        assert!(!reply_matches_request(&dial, &reply_args(0x17, 0x80, Status::Ok, &[1, 0, 0, 0])));
     }
 
     #[test]
     fn distinguishes_transient_hid_errors_from_disconnects() {
         let hid = |message: &str| anyhow::anyhow!(hidapi::HidError::HidApiError { message: message.into() });
+        let io_err = |e: std::io::Error| anyhow::anyhow!(hidapi::HidError::IoError { error: e });
         assert!(is_transient_io_error(&hid("IOHIDDeviceSetReport failed: (0xE00002D6) (iokit/common) I/O Timeout")));
         assert!(is_transient_io_error(&hid("IOHIDDeviceSetReport failed: (0xE0005000) unknown error code")));
+        assert!(is_transient_io_error(&hid("WinError: WaitTimedOut")));
+        assert!(is_transient_io_error(&io_err(std::io::Error::from_raw_os_error(121))));
+        assert!(is_transient_io_error(&io_err(std::io::Error::new(std::io::ErrorKind::TimedOut, "timed out"))));
         assert!(!is_transient_io_error(&hid("IOHIDDeviceSetReport failed: (0xE00002ED) device not responding")));
+        assert!(!is_transient_io_error(&io_err(std::io::Error::new(
+            std::io::ErrorKind::TimedOut,
+            "device is disconnected"
+        ))));
+        assert!(!is_transient_io_error(&io_err(std::io::Error::new(
+            std::io::ErrorKind::NotConnected,
+            "not connected"
+        ))));
         assert!(!is_transient_io_error(&anyhow::anyhow!("semaphore timeout")));
         let msg = "IOHIDDeviceSetReport failed: (0xE0005000) unknown error code";
         assert!(annotate_hid_message(msg).ends_with("pipe stalled (kUSBHostReturnPipeStalled)"));

@@ -45,9 +45,17 @@ const DECAY_PER_S: f32 = 1.8;
 /// Re-open the default device this often, so switching speakers / headphones is followed.
 const REOPEN: Duration = Duration::from_secs(5);
 
+fn next_level(shown: f32, peak: f32, fall: f32) -> f32 {
+    let peak = if peak.is_finite() { peak.clamp(0.0, 1.0) } else { 0.0 };
+    let decayed = if shown.is_finite() { (shown - fall).max(0.0) } else { 0.0 };
+    peak.max(decayed)
+}
+
 fn poll(interval: Duration, stop: Arc<AtomicBool>, level: Arc<AtomicU32>) {
     let interval = interval.max(Duration::from_millis(10));
     let fall = DECAY_PER_S * interval.as_secs_f32();
+    // Initialize COM before opening Meter so Meter drops before CoUninitialize runs.
+    let _com = platform::ComGuard::init();
     let mut meter = platform::Meter::open();
     let mut opened = std::time::Instant::now();
     let mut shown = 0.0f32;
@@ -70,7 +78,7 @@ fn poll(interval: Duration, stop: Arc<AtomicBool>, level: Arc<AtomicU32>) {
             }
             None => 0.0,
         };
-        shown = peak.clamp(0.0, 1.0).max(shown - fall);
+        shown = next_level(shown, peak, fall);
         level.store(shown.to_bits(), Ordering::Relaxed);
         std::thread::sleep(interval);
     }
@@ -80,7 +88,29 @@ fn poll(interval: Duration, stop: Arc<AtomicBool>, level: Arc<AtomicU32>) {
 mod platform {
     use std::ffi::c_void;
     use windows_sys::core::{GUID, HRESULT};
-    use windows_sys::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CLSCTX_ALL, COINIT_MULTITHREADED};
+    use windows_sys::Win32::Foundation::{S_FALSE, S_OK};
+    use windows_sys::Win32::System::Com::{
+        CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_ALL, COINIT_MULTITHREADED,
+    };
+
+    pub struct ComGuard {
+        uninit: bool,
+    }
+
+    impl ComGuard {
+        pub fn init() -> Self {
+            let hr = unsafe { CoInitializeEx(std::ptr::null(), COINIT_MULTITHREADED as u32) };
+            Self { uninit: hr == S_OK || hr == S_FALSE }
+        }
+    }
+
+    impl Drop for ComGuard {
+        fn drop(&mut self) {
+            if self.uninit {
+                unsafe { CoUninitialize() };
+            }
+        }
+    }
 
     const CLSID_MM_DEVICE_ENUMERATOR: GUID = GUID::from_u128(0xbcde0395_e52f_467c_8e3d_c4579291692e);
     const IID_IMM_DEVICE_ENUMERATOR: GUID = GUID::from_u128(0xa95664d2_9614_4f35_a746_de8db63617e6);
@@ -132,8 +162,6 @@ mod platform {
         /// The default render endpoint's meter, or `None` (no playback device, COM unavailable).
         pub fn open() -> Option<Meter> {
             unsafe {
-                // S_FALSE (already initialised on this thread) is fine; the thread lives as long as the poller
-                CoInitializeEx(std::ptr::null(), COINIT_MULTITHREADED as u32);
                 let mut p = std::ptr::null_mut();
                 if CoCreateInstance(
                     &CLSID_MM_DEVICE_ENUMERATOR,
@@ -173,11 +201,11 @@ mod platform {
             }
         }
 
-        /// Recent peak, 0..1; `None` if the device stopped answering.
+        /// Recent peak, 0..1; `None` if the device stopped answering or returned a non-finite value.
         pub fn peak(&self) -> Option<f32> {
             let mut v = 0.0f32;
             let hr = unsafe { (self.0.vtbl::<MeterVtbl>().get_peak_value)(self.0 .0, &mut v) };
-            (hr >= 0).then_some(v)
+            (hr >= 0 && v.is_finite()).then_some(v)
         }
     }
 }
@@ -186,6 +214,14 @@ mod platform {
 mod platform {
     use std::ffi::c_void;
     use std::ptr::NonNull;
+
+    pub struct ComGuard;
+
+    impl ComGuard {
+        pub fn init() -> Self {
+            Self
+        }
+    }
 
     extern "C" {
         fn uncoil_audio_tap_open() -> *mut c_void;
@@ -226,6 +262,12 @@ mod platform {
 
 #[cfg(not(any(windows, target_os = "macos")))]
 mod platform {
+    pub struct ComGuard;
+    impl ComGuard {
+        pub fn init() -> Self {
+            Self
+        }
+    }
     pub struct Meter;
     impl Meter {
         pub fn open() -> Option<Meter> {
@@ -254,10 +296,28 @@ mod tests {
         assert_eq!(f32::from_bits(level.load(Ordering::Relaxed)), 0.0);
     }
 
+    #[test]
+    fn next_level_filters_non_finite_and_never_drifts_negative() {
+        assert_eq!(next_level(0.5, f32::NAN, 0.1), 0.4);
+        assert_eq!(next_level(0.5, f32::INFINITY, 0.1), 0.4);
+        assert_eq!(next_level(0.5, f32::NEG_INFINITY, 0.1), 0.4);
+        assert_eq!(next_level(f32::NAN, 0.3, 0.1), 0.3);
+        assert_eq!(next_level(f32::NAN, f32::NAN, 0.1), 0.0);
+        assert_eq!(next_level(0.05, -0.5, 0.1), 0.0);
+        assert_eq!(next_level(0.05, 2.0, 0.1), 1.0);
+        let mut shown = 0.25f32;
+        for _ in 0..20 {
+            shown = next_level(shown, f32::NAN, 0.05);
+            assert!(shown.is_finite() && (0.0..=1.0).contains(&shown), "{shown}");
+        }
+        assert_eq!(shown, 0.0);
+    }
+
     /// Needs a playback device (not guaranteed on CI): `cargo test -p uncoil-hid -- --ignored`.
     #[test]
     #[ignore]
     fn default_playback_device_meter_opens_and_reads() {
+        let _com = platform::ComGuard::init();
         #[cfg(target_os = "macos")]
         let m = platform::Meter::open_system().expect("no audio tap available");
         #[cfg(not(target_os = "macos"))]

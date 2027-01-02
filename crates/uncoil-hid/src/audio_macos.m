@@ -7,6 +7,7 @@
 #import <CoreAudio/AudioHardwareTapping.h>
 #import <CoreAudio/CATapDescription.h>
 #import <Foundation/Foundation.h>
+#include <dispatch/dispatch.h>
 #include <math.h>
 #include <stdatomic.h>
 #include <stdbool.h>
@@ -21,23 +22,10 @@ typedef struct UncoilAudioTap {
     AudioStreamBasicDescription format;
     _Atomic uint32_t peak_bits;
     _Atomic bool dead;
+    void *listener_queue;
+    void *listener_block;
     bool listener_installed;
 } UncoilAudioTap;
-
-static OSStatus service_restarted_listener(
-    AudioObjectID in_object_id,
-    UInt32 in_number_addresses,
-    const AudioObjectPropertyAddress *in_addresses,
-    void *in_client_data) {
-    (void)in_object_id;
-    (void)in_number_addresses;
-    (void)in_addresses;
-    UncoilAudioTap *ctx = (UncoilAudioTap *)in_client_data;
-    if (ctx) {
-        atomic_store_explicit(&ctx->dead, true, memory_order_relaxed);
-    }
-    return noErr;
-}
 
 static OSStatus tap_io_proc(
     AudioObjectID in_device,
@@ -126,28 +114,40 @@ void uncoil_audio_tap_close(UncoilAudioTap *ctx) {
     if (!ctx) {
         return;
     }
-    if (ctx->listener_installed) {
-        AudioObjectPropertyAddress restarted_addr = {
-            kAudioHardwarePropertyServiceRestarted,
-            kAudioObjectPropertyScopeGlobal,
-            kAudioObjectPropertyElementMain,
-        };
-        AudioObjectRemovePropertyListener(kAudioObjectSystemObject, &restarted_addr, service_restarted_listener, ctx);
-        ctx->listener_installed = false;
-    }
-    if (ctx->io_proc_id != NULL && ctx->agg_id != kAudioObjectUnknown) {
-        AudioDeviceStop(ctx->agg_id, ctx->io_proc_id);
-        AudioDeviceDestroyIOProcID(ctx->agg_id, ctx->io_proc_id);
-        ctx->io_proc_id = NULL;
-    }
-    if (ctx->agg_id != kAudioObjectUnknown) {
-        AudioHardwareDestroyAggregateDevice(ctx->agg_id);
-        ctx->agg_id = kAudioObjectUnknown;
-    }
-    if (@available(macOS 14.2, *)) {
-        if (ctx->tap_id != kAudioObjectUnknown) {
-            AudioHardwareDestroyProcessTap(ctx->tap_id);
-            ctx->tap_id = kAudioObjectUnknown;
+    @autoreleasepool {
+        if (ctx->listener_installed) {
+            AudioObjectPropertyAddress restarted_addr = {
+                kAudioHardwarePropertyServiceRestarted,
+                kAudioObjectPropertyScopeGlobal,
+                kAudioObjectPropertyElementMain,
+            };
+            dispatch_queue_t queue = (__bridge_transfer dispatch_queue_t)ctx->listener_queue;
+            AudioObjectPropertyListenerBlock block =
+                (__bridge_transfer AudioObjectPropertyListenerBlock)ctx->listener_block;
+            ctx->listener_queue = NULL;
+            ctx->listener_block = NULL;
+            ctx->listener_installed = false;
+            AudioObjectRemovePropertyListenerBlock(kAudioObjectSystemObject, &restarted_addr, queue, block);
+            if (queue) {
+                // Drain any callback already queued before ARC releases queue/block and we free ctx.
+                dispatch_sync(queue, ^{
+                });
+            }
+        }
+        if (ctx->io_proc_id != NULL && ctx->agg_id != kAudioObjectUnknown) {
+            AudioDeviceStop(ctx->agg_id, ctx->io_proc_id);
+            AudioDeviceDestroyIOProcID(ctx->agg_id, ctx->io_proc_id);
+            ctx->io_proc_id = NULL;
+        }
+        if (ctx->agg_id != kAudioObjectUnknown) {
+            AudioHardwareDestroyAggregateDevice(ctx->agg_id);
+            ctx->agg_id = kAudioObjectUnknown;
+        }
+        if (@available(macOS 14.2, *)) {
+            if (ctx->tap_id != kAudioObjectUnknown) {
+                AudioHardwareDestroyProcessTap(ctx->tap_id);
+                ctx->tap_id = kAudioObjectUnknown;
+            }
         }
     }
     free(ctx);
@@ -239,9 +239,22 @@ UncoilAudioTap *uncoil_audio_tap_open(void) {
                 kAudioObjectPropertyScopeGlobal,
                 kAudioObjectPropertyElementMain,
             };
-            st = AudioObjectAddPropertyListener(
-                kAudioObjectSystemObject, &restarted_addr, service_restarted_listener, ctx);
-            ctx->listener_installed = (st == noErr);
+            dispatch_queue_t queue =
+                dispatch_queue_create("io.github.justinthevoid.uncoil.audio-listener", DISPATCH_QUEUE_SERIAL);
+            if (queue) {
+                AudioObjectPropertyListenerBlock block =
+                    [^(UInt32 in_number_addresses, const AudioObjectPropertyAddress *in_addresses) {
+                        (void)in_number_addresses;
+                        (void)in_addresses;
+                        atomic_store_explicit(&ctx->dead, true, memory_order_relaxed);
+                    } copy];
+                st = AudioObjectAddPropertyListenerBlock(kAudioObjectSystemObject, &restarted_addr, queue, block);
+                if (st == noErr) {
+                    ctx->listener_queue = (__bridge_retained void *)queue;
+                    ctx->listener_block = (__bridge_retained void *)block;
+                    ctx->listener_installed = true;
+                }
+            }
 
             st = AudioDeviceCreateIOProcID(agg_id, tap_io_proc, ctx, &ctx->io_proc_id);
             if (st != noErr || !ctx->io_proc_id) {

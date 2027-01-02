@@ -14,6 +14,8 @@ pub struct KeyListener {
     #[cfg(target_os = "macos")]
     run_loop: usize,
     #[cfg(target_os = "macos")]
+    stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    #[cfg(target_os = "macos")]
     handle: Option<std::thread::JoinHandle<()>>,
 }
 
@@ -45,11 +47,15 @@ impl KeyListener {
         if !mac::has_listen_access() {
             return None;
         }
+        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let stop_thread = stop.clone();
         let (tx, rx) = std::sync::mpsc::channel();
-        let handle =
-            std::thread::Builder::new().name("key-listener".into()).spawn(move || mac::run(callback, tx)).ok()?;
+        let handle = std::thread::Builder::new()
+            .name("key-listener".into())
+            .spawn(move || mac::run(callback, stop_thread, tx))
+            .ok()?;
         match rx.recv() {
-            Ok(Some(run_loop)) => Some(KeyListener { run_loop, handle: Some(handle) }),
+            Ok(Some(run_loop)) => Some(KeyListener { run_loop, stop, handle: Some(handle) }),
             _ => {
                 let _ = handle.join();
                 None
@@ -77,6 +83,7 @@ impl Drop for KeyListener {
         }
         #[cfg(target_os = "macos")]
         {
+            self.stop.store(true, std::sync::atomic::Ordering::Release);
             mac::stop(self.run_loop);
             if let Some(h) = self.handle.take() {
                 let _ = h.join();
@@ -295,12 +302,15 @@ pub(crate) fn hid_usage_to_scancode(usage: u32) -> Option<(u16, bool)> {
 mod mac {
     use super::{hid_usage_to_scancode, KeyCallback};
     use std::ffi::{c_char, c_void};
+    use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::mpsc::Sender;
+    use std::sync::Arc;
 
     type CfAllocatorRef = *const c_void;
     type CfDictionaryRef = *const c_void;
     type CfMutableDictionaryRef = *mut c_void;
     type CfNumberRef = *const c_void;
+    type CfRunLoopObserverRef = *mut c_void;
     type CfRunLoopRef = *mut c_void;
     type CfStringRef = *const c_void;
     type IoHidManagerRef = *mut c_void;
@@ -312,9 +322,20 @@ mod mac {
     const K_IOHID_OPTIONS_TYPE_NONE: u32 = 0;
     const K_CF_NUMBER_SINT32_TYPE: isize = 3;
     const K_CF_STRING_ENCODING_UTF8: u32 = 0x0800_0100;
+    const K_CF_RUN_LOOP_ENTRY: usize = 1 << 0;
     const HID_PAGE_KEYBOARD: u32 = 0x07;
 
     type InputValueCallback = unsafe extern "C" fn(*mut c_void, i32, *mut c_void, IoHidValueRef);
+    type CfRunLoopObserverCallBack = unsafe extern "C" fn(CfRunLoopObserverRef, usize, *mut c_void);
+
+    #[repr(C)]
+    struct CfRunLoopObserverContext {
+        version: isize,
+        info: *mut c_void,
+        retain: Option<unsafe extern "C" fn(*const c_void) -> *const c_void>,
+        release: Option<unsafe extern "C" fn(*const c_void)>,
+        copy_description: Option<unsafe extern "C" fn(*const c_void) -> CfStringRef>,
+    }
 
     #[link(name = "CoreFoundation", kind = "framework")]
     extern "C" {
@@ -331,6 +352,17 @@ mod mac {
             value_callbacks: *const c_void,
         ) -> CfMutableDictionaryRef;
         fn CFDictionarySetValue(dict: CfMutableDictionaryRef, key: *const c_void, value: *const c_void);
+        fn CFRunLoopObserverCreate(
+            alloc: CfAllocatorRef,
+            activities: usize,
+            repeats: u8,
+            order: isize,
+            callout: CfRunLoopObserverCallBack,
+            context: *mut CfRunLoopObserverContext,
+        ) -> CfRunLoopObserverRef;
+        fn CFRunLoopAddObserver(rl: CfRunLoopRef, observer: CfRunLoopObserverRef, mode: CfStringRef);
+        fn CFRunLoopRemoveObserver(rl: CfRunLoopRef, observer: CfRunLoopObserverRef, mode: CfStringRef);
+        fn CFRunLoopObserverInvalidate(observer: CfRunLoopObserverRef);
         fn CFRunLoopGetCurrent() -> CfRunLoopRef;
         fn CFRunLoopRun();
         fn CFRunLoopStop(rl: CfRunLoopRef);
@@ -399,8 +431,8 @@ mod mac {
         let dict = CFDictionaryCreateMutable(
             kCFAllocatorDefault,
             2,
-            &kCFTypeDictionaryKeyCallBacks,
-            &kCFTypeDictionaryValueCallBacks,
+            std::ptr::addr_of!(kCFTypeDictionaryKeyCallBacks),
+            std::ptr::addr_of!(kCFTypeDictionaryValueCallBacks),
         );
         if dict.is_null() {
             return dict;
@@ -427,7 +459,74 @@ mod mac {
         dict
     }
 
-    pub fn run(callback: KeyCallback, ready: Sender<Option<usize>>) {
+    struct EntryCtx<'a> {
+        rl: CfRunLoopRef,
+        stop: &'a AtomicBool,
+        ready: Option<Sender<Option<usize>>>,
+    }
+
+    unsafe extern "C" fn on_run_loop_entry(_observer: CfRunLoopObserverRef, _activity: usize, info: *mut c_void) {
+        if info.is_null() {
+            return;
+        }
+        let ctx = &mut *(info as *mut EntryCtx<'_>);
+        let Some(tx) = ctx.ready.take() else {
+            return;
+        };
+        if ctx.stop.load(Ordering::Acquire) {
+            let _ = tx.send(None);
+            CFRunLoopStop(ctx.rl);
+            return;
+        }
+        CFRetain(ctx.rl as *const c_void);
+        if tx.send(Some(ctx.rl as usize)).is_err() {
+            CFRelease(ctx.rl as *const c_void);
+            CFRunLoopStop(ctx.rl);
+        } else if ctx.stop.load(Ordering::Acquire) {
+            CFRunLoopStop(ctx.rl);
+        }
+    }
+
+    unsafe fn run_loop_until_stopped(rl: CfRunLoopRef, stop: &AtomicBool, ready: Sender<Option<usize>>) {
+        if stop.load(Ordering::Acquire) {
+            let _ = ready.send(None);
+            return;
+        }
+        let mut ctx = EntryCtx { rl, stop, ready: Some(ready) };
+        let mut observer_ctx = CfRunLoopObserverContext {
+            version: 0,
+            info: (&mut ctx as *mut EntryCtx<'_>).cast(),
+            retain: None,
+            release: None,
+            copy_description: None,
+        };
+        let observer = CFRunLoopObserverCreate(
+            kCFAllocatorDefault,
+            K_CF_RUN_LOOP_ENTRY,
+            0,
+            0,
+            on_run_loop_entry,
+            &mut observer_ctx,
+        );
+        if observer.is_null() {
+            if let Some(tx) = ctx.ready.take() {
+                let _ = tx.send(None);
+            }
+            return;
+        }
+        CFRunLoopAddObserver(rl, observer, kCFRunLoopDefaultMode);
+        if !stop.load(Ordering::Acquire) {
+            CFRunLoopRun();
+        }
+        CFRunLoopRemoveObserver(rl, observer, kCFRunLoopDefaultMode);
+        CFRunLoopObserverInvalidate(observer);
+        CFRelease(observer);
+        if let Some(tx) = ctx.ready.take() {
+            let _ = tx.send(None);
+        }
+    }
+
+    pub fn run(callback: KeyCallback, stop: Arc<AtomicBool>, ready: Sender<Option<usize>>) {
         unsafe {
             let manager = IOHIDManagerCreate(kCFAllocatorDefault, K_IOHID_OPTIONS_TYPE_NONE);
             if manager.is_null() {
@@ -454,13 +553,87 @@ mod mac {
                 let _ = ready.send(None);
                 return;
             }
-            CFRetain(rl as *const c_void);
-            let _ = ready.send(Some(rl as usize));
-            CFRunLoopRun();
+            run_loop_until_stopped(rl, &stop, ready);
             IOHIDManagerUnscheduleFromRunLoop(manager, rl, kCFRunLoopDefaultMode);
             IOHIDManagerClose(manager, K_IOHID_OPTIONS_TYPE_NONE);
             CFRelease(manager);
             drop(Box::from_raw(cb_ptr));
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+        use std::sync::mpsc;
+        use std::time::{Duration, Instant};
+
+        type CfRunLoopTimerRef = *mut c_void;
+        type TimerCallBack = unsafe extern "C" fn(CfRunLoopTimerRef, *mut c_void);
+
+        #[link(name = "CoreFoundation", kind = "framework")]
+        extern "C" {
+            fn CFAbsoluteTimeGetCurrent() -> f64;
+            fn CFRunLoopTimerCreate(
+                alloc: CfAllocatorRef,
+                fire_date: f64,
+                interval: f64,
+                flags: usize,
+                order: isize,
+                callout: TimerCallBack,
+                context: *mut c_void,
+            ) -> CfRunLoopTimerRef;
+            fn CFRunLoopAddTimer(rl: CfRunLoopRef, timer: CfRunLoopTimerRef, mode: CfStringRef);
+            fn CFRunLoopRemoveTimer(rl: CfRunLoopRef, timer: CfRunLoopTimerRef, mode: CfStringRef);
+            fn CFRunLoopTimerInvalidate(timer: CfRunLoopTimerRef);
+        }
+
+        unsafe extern "C" fn noop_timer(_timer: CfRunLoopTimerRef, _info: *mut c_void) {}
+
+        #[test]
+        fn immediate_stop_after_ready_never_deadlocks() {
+            let start = Instant::now();
+            for _ in 0..50 {
+                let stop_flag = Arc::new(AtomicBool::new(false));
+                let stop_thread = stop_flag.clone();
+                let (tx, rx) = mpsc::channel();
+                let handle = std::thread::spawn(move || unsafe {
+                    let rl = CFRunLoopGetCurrent();
+                    let timer = CFRunLoopTimerCreate(
+                        kCFAllocatorDefault,
+                        CFAbsoluteTimeGetCurrent() + 3600.0,
+                        0.0,
+                        0,
+                        0,
+                        noop_timer,
+                        std::ptr::null_mut(),
+                    );
+                    assert!(!timer.is_null());
+                    CFRunLoopAddTimer(rl, timer, kCFRunLoopDefaultMode);
+                    run_loop_until_stopped(rl, &stop_thread, tx);
+                    CFRunLoopRemoveTimer(rl, timer, kCFRunLoopDefaultMode);
+                    CFRunLoopTimerInvalidate(timer);
+                    CFRelease(timer);
+                });
+                let rl = rx.recv_timeout(Duration::from_secs(2)).expect("ready").expect("run loop");
+                stop_flag.store(true, Ordering::Release);
+                stop(rl);
+                handle.join().expect("listener thread panicked");
+                release_run_loop(rl);
+            }
+            assert!(start.elapsed() < Duration::from_secs(5), "{:?}", start.elapsed());
+        }
+
+        #[test]
+        fn pre_stopped_run_loop_exits_without_entering() {
+            let stop_flag = Arc::new(AtomicBool::new(true));
+            let stop_thread = stop_flag.clone();
+            let (tx, rx) = mpsc::channel();
+            let handle = std::thread::spawn(move || unsafe {
+                let rl = CFRunLoopGetCurrent();
+                run_loop_until_stopped(rl, &stop_thread, tx);
+            });
+            assert_eq!(rx.recv_timeout(Duration::from_secs(2)).expect("ready"), None);
+            handle.join().expect("listener thread panicked");
         }
     }
 }

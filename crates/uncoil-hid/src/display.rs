@@ -57,10 +57,13 @@ fn resolve_display_awake(
 /// Start watching on a background thread. Windows posts the current state right after registering;
 /// macOS reads the current display sleep state immediately and watches IOKit power notifications.
 pub fn spawn_watcher() {
-    #[cfg(windows)]
-    std::thread::Builder::new().name("display-watcher".into()).spawn(win::run).expect("spawn display watcher");
-    #[cfg(target_os = "macos")]
-    std::thread::Builder::new().name("display-watcher".into()).spawn(mac::run).expect("spawn display watcher");
+    static STARTED: std::sync::Once = std::sync::Once::new();
+    STARTED.call_once(|| {
+        #[cfg(windows)]
+        std::thread::Builder::new().name("display-watcher".into()).spawn(win::run).expect("spawn display watcher");
+        #[cfg(target_os = "macos")]
+        std::thread::Builder::new().name("display-watcher".into()).spawn(mac::run).expect("spawn display watcher");
+    });
 }
 
 #[cfg(windows)]
@@ -72,8 +75,9 @@ mod win {
     use windows_sys::Win32::System::Power::{RegisterPowerSettingNotification, POWERBROADCAST_SETTING};
     use windows_sys::Win32::System::SystemServices::GUID_CONSOLE_DISPLAY_STATE;
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        CreateWindowExW, DefWindowProcW, DispatchMessageW, GetMessageW, RegisterClassW, TranslateMessage,
-        DEVICE_NOTIFY_WINDOW_HANDLE, HWND_MESSAGE, MSG, PBT_POWERSETTINGCHANGE, WM_POWERBROADCAST, WNDCLASSW,
+        CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetMessageW, RegisterClassW,
+        TranslateMessage, DEVICE_NOTIFY_WINDOW_HANDLE, HWND_MESSAGE, MSG, PBT_POWERSETTINGCHANGE, WM_POWERBROADCAST,
+        WNDCLASSW,
     };
 
     fn wide(s: &str) -> Vec<u16> {
@@ -85,7 +89,12 @@ mod win {
             let pbs = &*(lparam as *const POWERBROADCAST_SETTING);
             let g = &pbs.PowerSetting;
             let want = &GUID_CONSOLE_DISPLAY_STATE;
-            if g.data1 == want.data1 && g.data2 == want.data2 && g.data3 == want.data3 && g.data4 == want.data4 {
+            if g.data1 == want.data1
+                && g.data2 == want.data2
+                && g.data3 == want.data3
+                && g.data4 == want.data4
+                && pbs.DataLength >= 1
+            {
                 STATE.store(pbs.Data[0], Ordering::Relaxed);
             }
             return 1;
@@ -123,6 +132,7 @@ mod win {
                 return;
             }
             if RegisterPowerSettingNotification(hwnd, &GUID_CONSOLE_DISPLAY_STATE, DEVICE_NOTIFY_WINDOW_HANDLE) == 0 {
+                DestroyWindow(hwnd);
                 return;
             }
             let mut msg: MSG = std::mem::zeroed();
@@ -202,6 +212,8 @@ mod mac {
             callback: PowerCallback,
             notifier: *mut IoObject,
         ) -> IoConnect;
+        fn IODeregisterForSystemPower(notifier: *mut IoObject) -> i32;
+        fn IOServiceClose(connect: IoConnect) -> i32;
         fn IOAllowPowerChange(kernel_port: IoConnect, notification_id: isize) -> i32;
         fn IONotificationPortCreate(main_port: u32) -> IoNotificationPortRef;
         fn IONotificationPortDestroy(notify: IoNotificationPortRef);
@@ -264,6 +276,9 @@ mod mac {
             }
             K_IO_MESSAGE_SYSTEM_HAS_POWERED_ON => {
                 SYSTEM_SLEEPING.store(false, Ordering::Relaxed);
+                if HAD_SYSTEM_SLEEP.swap(false, Ordering::Relaxed) {
+                    SYSTEM_WAKES.fetch_add(1, Ordering::Relaxed);
+                }
                 sync_from_display();
             }
             K_IO_MESSAGE_DEVICE_WILL_POWER_OFF | K_IO_MESSAGE_DEVICE_HAS_POWERED_ON
@@ -343,10 +358,13 @@ mod mac {
                 IONotificationPortDestroy(disp_port);
             }
             if sys_notifier != 0 {
-                IOObjectRelease(sys_notifier);
+                IODeregisterForSystemPower(&mut sys_notifier);
             }
             if !sys_port.is_null() {
                 IONotificationPortDestroy(sys_port);
+            }
+            if root_port != 0 {
+                IOServiceClose(root_port);
             }
         }
     }

@@ -28,8 +28,8 @@ mod win {
     use super::CHANGES;
     use std::sync::atomic::Ordering;
     use windows_sys::Win32::Devices::DeviceAndDriverInstallation::{
-        CM_Register_Notification, CM_NOTIFY_ACTION, CM_NOTIFY_EVENT_DATA, CM_NOTIFY_FILTER, CM_NOTIFY_FILTER_0,
-        CM_NOTIFY_FILTER_0_0, CM_NOTIFY_FILTER_TYPE_DEVICEINTERFACE, CR_SUCCESS, HCMNOTIFICATION,
+        CM_Register_Notification, CM_NOTIFY_ACTION, CM_NOTIFY_EVENT_DATA, CM_NOTIFY_FILTER,
+        CM_NOTIFY_FILTER_TYPE_DEVICEINTERFACE, CR_SUCCESS, HCMNOTIFICATION,
     };
     use windows_sys::Win32::Devices::HumanInterfaceDevice::GUID_DEVINTERFACE_HID;
 
@@ -46,16 +46,17 @@ mod win {
     }
 
     pub fn watch() -> bool {
-        let filter = CM_NOTIFY_FILTER {
-            cbSize: std::mem::size_of::<CM_NOTIFY_FILTER>() as u32,
-            Flags: 0,
-            FilterType: CM_NOTIFY_FILTER_TYPE_DEVICEINTERFACE,
-            Reserved: 0,
-            u: CM_NOTIFY_FILTER_0 { DeviceInterface: CM_NOTIFY_FILTER_0_0 { ClassGuid: GUID_DEVINTERFACE_HID } },
-        };
         // never unregistered: it lasts as long as the process
         let mut handle: HCMNOTIFICATION = Default::default();
-        unsafe { CM_Register_Notification(&filter, std::ptr::null(), Some(changed), &mut handle) == CR_SUCCESS }
+        unsafe {
+            let mut filter: CM_NOTIFY_FILTER = std::mem::zeroed();
+            filter.cbSize = std::mem::size_of::<CM_NOTIFY_FILTER>() as u32;
+            filter.Flags = 0;
+            filter.FilterType = CM_NOTIFY_FILTER_TYPE_DEVICEINTERFACE;
+            filter.Reserved = 0;
+            filter.u.DeviceInterface.ClassGuid = GUID_DEVINTERFACE_HID;
+            CM_Register_Notification(&filter, std::ptr::null(), Some(changed), &mut handle) == CR_SUCCESS
+        }
     }
 }
 

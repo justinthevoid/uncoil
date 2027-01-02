@@ -110,6 +110,32 @@ may change config and device-file formats; such changes are called out under **C
 
 ### Fixed
 
+- **HID transport and reply matching.** Queries and `query_once` now zero the read buffer before each
+  poll, verify echoed request identifiers on actuation, keymap, macro, scroll, and command-dial replies,
+  keep the initial `reply_wait_us` delay only on the first read, and preserve prior matching `busy`/`new`
+  replies instead of overwriting them with unrelated ones. `ask` and acknowledged frame rows now require
+  full-length replies, zero buffers between retries, verify echoed class/id, and retry `new` responses.
+  `prepare` on feature-only devices now returns the status of `set_device_mode`, and transient error
+  detection now recognises structured `HidError::IoError` timeouts (including Windows `ERROR_SEM_TIMEOUT`
+  121) and `WaitTimedOut` messages while still rejecting disconnects.
+- **Shared Razer device lock.** Split the lock's condition variables so `enter`/`leave` no longer wake
+  every waiter during a turn, release the OS mutex immediately when no waiters remain or the lock closes,
+  and join the `razer-lock` thread when `RazerLock` drops.
+- **FFI, concurrency, and runtime lifecycle.**
+  - macOS `KeyListener` now waits for a `kCFRunLoopEntry` observer before publishing its run loop and
+    checks a shared stop flag so dropping immediately after startup cannot deadlock, and takes Core
+    Foundation dictionary callback addresses with `std::ptr::addr_of!`.
+  - macOS audio tap teardown now unregisters its Core Audio restart listener block from a serial dispatch
+    queue and drains it with `dispatch_sync` before freeing tap state.
+  - Windows audio metering now initializes COM once per poll thread with a scoped RAII guard (dropping
+    the meter before `CoUninitialize`), and filters non-finite peak values so the level never becomes
+    `NaN` or negative.
+  - Display watching now spawns at most once; macOS deregisters system power notifications properly and
+    counts headless/display-off system wakes; Windows validates `POWERBROADCAST_SETTING.DataLength` and
+    destroys its window if registration fails.
+  - Windows hotplug registration zero-initializes `CM_NOTIFY_FILTER` including its trailing union bytes.
+  - `scripts/install-launchagent.sh` now unloads the existing LaunchAgent before replacing and re-signing
+    `uncoild.app`.
 - **Device recovery.** Preparing one device no longer blocks the daemon loop. The daemon backs off
   when a device fails to open and retries transient HID timeouts. A wake clears open backoff and
   devices already connected retry preparation every second. Wireless lighting follows the receiver's

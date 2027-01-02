@@ -51,7 +51,7 @@ enum Blocked {
 /// The process's handle on the lock (or none).
 pub struct RazerLock {
     #[cfg(windows)]
-    turns: Option<std::sync::Arc<turns::Turns>>,
+    turns: Option<turns::Runner>,
     opened: Opened,
 }
 
@@ -109,8 +109,8 @@ impl RazerLock {
         #[cfg(windows)]
         {
             let Some(t) = &self.turns else { return Ok(self.unlocked()) };
-            t.enter(wait)?;
-            Ok(Held { turns: Some(t.as_ref()), _not_send: PhantomData })
+            t.turns.enter(wait)?;
+            Ok(Held { turns: Some(t.turns.as_ref()), _not_send: PhantomData })
         }
         #[cfg(not(windows))]
         {
@@ -155,15 +155,6 @@ impl RazerLock {
     }
 }
 
-#[cfg(windows)]
-impl Drop for RazerLock {
-    fn drop(&mut self) {
-        if let Some(t) = &self.turns {
-            t.close();
-        }
-    }
-}
-
 /// A command gave up waiting for the lock: another program held it. Not a sign the device is gone.
 #[derive(Debug)]
 pub struct Busy(pub String);
@@ -201,12 +192,23 @@ pub fn is_busy(e: &anyhow::Error) -> bool {
 
 /// The lock thread and the turns it hands out. A Windows mutex belongs to the thread that took it, so one
 /// thread takes and releases it; device threads only count themselves in and out of its turn.
-#[cfg(windows)]
+#[cfg(any(windows, test))]
 mod turns {
-    use super::{win, Blocked, TURN, WAIT};
+    use super::{Blocked, TURN, WAIT};
     use std::cell::RefCell;
     use std::sync::{Arc, Condvar, Mutex, MutexGuard};
     use std::time::{Duration, Instant};
+
+    pub enum Wait {
+        Held,
+        TimedOut,
+        Failed,
+    }
+
+    pub trait OsMutex: Send + 'static {
+        fn wait(&self, wait: Duration) -> Wait;
+        fn release(&self);
+    }
 
     #[derive(Default)]
     struct State {
@@ -223,7 +225,22 @@ mod turns {
 
     pub struct Turns {
         state: Mutex<State>,
-        cv: Condvar,
+        lock_cv: Condvar,
+        waiters_cv: Condvar,
+    }
+
+    pub struct Runner {
+        pub turns: Arc<Turns>,
+        handle: Option<std::thread::JoinHandle<()>>,
+    }
+
+    impl Drop for Runner {
+        fn drop(&mut self) {
+            self.turns.close();
+            if let Some(h) = self.handle.take() {
+                let _ = h.join();
+            }
+        }
     }
 
     thread_local! {
@@ -232,14 +249,18 @@ mod turns {
     }
 
     impl Turns {
-        pub fn start(handle: win::Handle) -> Arc<Turns> {
-            let t = Arc::new(Turns { state: Mutex::new(State::default()), cv: Condvar::new() });
-            let run = t.clone();
-            std::thread::Builder::new()
+        pub fn start<M: OsMutex>(handle: M) -> Runner {
+            let turns = Arc::new(Turns {
+                state: Mutex::new(State::default()),
+                lock_cv: Condvar::new(),
+                waiters_cv: Condvar::new(),
+            });
+            let run = turns.clone();
+            let handle = std::thread::Builder::new()
                 .name("razer-lock".into())
                 .spawn(move || run.run(handle))
                 .expect("spawn the Razer lock thread");
-            t
+            Runner { turns, handle: Some(handle) }
         }
 
         fn lock(&self) -> MutexGuard<'_, State> {
@@ -266,10 +287,24 @@ mod turns {
             }
             let deadline = Instant::now() + wait;
             let mut st = self.lock();
+            if st.closed {
+                return Err(Blocked::Other);
+            }
+            if st.held && !st.draining {
+                st.active += 1;
+                drop(st);
+                DEPTH.with(|d| d.borrow_mut().push((key, 1)));
+                return Ok(());
+            }
+            if wait.is_zero() {
+                return Err(if st.draining { Blocked::Ours } else { Blocked::Other });
+            }
             st.wanted += 1;
-            self.cv.notify_all();
+            if st.wanted == 1 && !st.held {
+                self.lock_cv.notify_one();
+            }
             loop {
-                if st.held && !st.draining {
+                if st.held && !st.draining && !st.closed {
                     st.wanted -= 1;
                     st.active += 1;
                     break;
@@ -277,10 +312,9 @@ mod turns {
                 let now = Instant::now();
                 if now >= deadline || st.closed {
                     st.wanted -= 1;
-                    self.cv.notify_all();
                     return Err(if st.draining { Blocked::Ours } else { Blocked::Other });
                 }
-                st = self.cv.wait_timeout(st, deadline - now).unwrap_or_else(|e| e.into_inner()).0;
+                st = self.waiters_cv.wait_timeout(st, deadline - now).unwrap_or_else(|e| e.into_inner()).0;
             }
             drop(st);
             DEPTH.with(|d| d.borrow_mut().push((key, 1)));
@@ -301,53 +335,72 @@ mod turns {
                 }
             });
             if last {
-                self.lock().active -= 1;
-                self.cv.notify_all();
+                let mut st = self.lock();
+                st.active -= 1;
+                if st.draining && st.active == 0 {
+                    self.lock_cv.notify_one();
+                }
             }
         }
 
         pub fn close(&self) {
-            self.lock().closed = true;
-            self.cv.notify_all();
+            let mut st = self.lock();
+            st.closed = true;
+            self.lock_cv.notify_one();
+            self.waiters_cv.notify_all();
         }
 
-        fn run(&self, handle: win::Handle) {
+        fn run<M: OsMutex>(&self, handle: M) {
             loop {
                 let mut st = self.lock();
                 while st.wanted == 0 && !st.closed {
-                    st = self.cv.wait(st).unwrap_or_else(|e| e.into_inner());
+                    st = self.lock_cv.wait(st).unwrap_or_else(|e| e.into_inner());
                 }
                 if st.closed {
                     return;
                 }
                 drop(st);
                 let owned = match handle.wait(WAIT) {
-                    win::Wait::Held => true,
+                    Wait::Held => true,
                     // another program has it; the waiting device threads time out on their own
-                    win::Wait::TimedOut => continue,
+                    Wait::TimedOut => continue,
                     // the handle stopped working: carry on without the lock rather than stop the devices
-                    win::Wait::Failed => false,
+                    Wait::Failed => false,
                 };
-                let start = Instant::now();
                 let mut st = self.lock();
+                if st.wanted == 0 || st.closed {
+                    let done = st.closed;
+                    drop(st);
+                    if owned {
+                        handle.release();
+                    }
+                    if done {
+                        return;
+                    }
+                    continue;
+                }
+                let start = Instant::now();
                 st.held = true;
-                self.cv.notify_all();
+                self.waiters_cv.notify_all();
                 while !st.closed {
                     let Some(rest) = TURN.checked_sub(start.elapsed()) else { break };
-                    st = self.cv.wait_timeout(st, rest).unwrap_or_else(|e| e.into_inner()).0;
+                    st = self.lock_cv.wait_timeout(st, rest).unwrap_or_else(|e| e.into_inner()).0;
                 }
                 // end of the turn: let the reports in flight finish, then let go
                 st.draining = true;
                 while st.active > 0 {
-                    st = self.cv.wait(st).unwrap_or_else(|e| e.into_inner());
+                    st = self.lock_cv.wait(st).unwrap_or_else(|e| e.into_inner());
                 }
+                let done = st.closed;
                 st.held = false;
                 st.draining = false;
-                self.cv.notify_all();
                 drop(st);
                 if owned {
                     // a program waiting on the mutex is given it here
                     handle.release();
+                }
+                if done {
+                    return;
                 }
                 // without the mutex the next turn starts right away: pausing here would time out the device
                 // threads waiting to enter (WAIT is their whole wait) and skip their frames
@@ -359,6 +412,7 @@ mod turns {
 
 #[cfg(windows)]
 mod win {
+    pub use super::turns::Wait;
     use super::Opened;
     use std::time::Duration;
     use windows_sys::Win32::Foundation::{
@@ -380,12 +434,6 @@ mod win {
         }
     }
 
-    pub enum Wait {
-        Held,
-        TimedOut,
-        Failed,
-    }
-
     impl Handle {
         pub fn wait(&self, wait: Duration) -> Wait {
             let ms = wait.as_millis().min(u32::MAX as u128 - 1) as u32;
@@ -399,6 +447,16 @@ mod win {
 
         pub fn release(&self) {
             unsafe { ReleaseMutex(self.0) };
+        }
+    }
+
+    impl super::turns::OsMutex for Handle {
+        fn wait(&self, wait: Duration) -> Wait {
+            Handle::wait(self, wait)
+        }
+
+        fn release(&self) {
+            Handle::release(self)
         }
     }
 
@@ -555,5 +613,177 @@ mod tests {
         h.release();
         stop.store(true, std::sync::atomic::Ordering::Relaxed);
         busy.join().unwrap();
+    }
+}
+
+#[cfg(test)]
+mod turns_tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::{mpsc, Arc, Condvar, Mutex};
+    use std::time::Instant;
+
+    struct MockMutex {
+        behavior: Arc<dyn Fn(Duration) -> turns::Wait + Send + Sync>,
+        releases: Arc<AtomicUsize>,
+    }
+
+    impl turns::OsMutex for MockMutex {
+        fn wait(&self, wait: Duration) -> turns::Wait {
+            (self.behavior)(wait)
+        }
+
+        fn release(&self) {
+            self.releases.fetch_add(1, Ordering::SeqCst);
+        }
+    }
+
+    #[test]
+    fn releases_immediately_when_waiter_times_out_before_wait_returns() {
+        let (wait_entered_tx, wait_entered_rx) = mpsc::channel();
+        let (unblock_wait_tx, unblock_wait_rx) = mpsc::channel();
+        let (released_tx, released_rx) = mpsc::channel();
+        let releases = Arc::new(AtomicUsize::new(0));
+
+        struct NotifyRelease {
+            wait_entered: Mutex<Option<mpsc::Sender<()>>>,
+            unblock: Mutex<mpsc::Receiver<()>>,
+            releases: Arc<AtomicUsize>,
+            released: Mutex<Option<mpsc::Sender<Instant>>>,
+        }
+
+        impl turns::OsMutex for NotifyRelease {
+            fn wait(&self, _wait: Duration) -> turns::Wait {
+                if let Some(tx) = self.wait_entered.lock().unwrap().take() {
+                    let _ = tx.send(());
+                    let _ = self.unblock.lock().unwrap().recv();
+                }
+                turns::Wait::Held
+            }
+
+            fn release(&self) {
+                self.releases.fetch_add(1, Ordering::SeqCst);
+                if let Some(tx) = self.released.lock().unwrap().take() {
+                    let _ = tx.send(Instant::now());
+                }
+            }
+        }
+
+        let runner = turns::Turns::start(NotifyRelease {
+            wait_entered: Mutex::new(Some(wait_entered_tx)),
+            unblock: Mutex::new(unblock_wait_rx),
+            releases: releases.clone(),
+            released: Mutex::new(Some(released_tx)),
+        });
+
+        let turns_ref = runner.turns.clone();
+        let waiter = std::thread::spawn(move || turns_ref.enter(Duration::from_millis(15)));
+        wait_entered_rx.recv_timeout(Duration::from_secs(1)).unwrap();
+        assert_eq!(waiter.join().unwrap(), Err(Blocked::Other));
+
+        let unblocked_at = Instant::now();
+        unblock_wait_tx.send(()).unwrap();
+        let released_at = released_rx.recv_timeout(Duration::from_secs(1)).expect("immediate release");
+        assert!(released_at.duration_since(unblocked_at) < Duration::from_millis(15));
+        assert_eq!(releases.load(Ordering::SeqCst), 1);
+        drop(runner);
+    }
+
+    #[test]
+    fn drop_joins_lock_thread_while_idle_active_or_waiting() {
+        // Idle drop.
+        let releases = Arc::new(AtomicUsize::new(0));
+        let runner =
+            turns::Turns::start(MockMutex { behavior: Arc::new(|_| turns::Wait::Held), releases: releases.clone() });
+        drop(runner);
+        assert_eq!(releases.load(Ordering::SeqCst), 0);
+
+        // Drop while a thread is inside a turn: waits for leave() and releases mutex.
+        let releases = Arc::new(AtomicUsize::new(0));
+        let runner =
+            turns::Turns::start(MockMutex { behavior: Arc::new(|_| turns::Wait::Held), releases: releases.clone() });
+        let t = runner.turns.clone();
+        let (entered_tx, entered_rx) = mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            assert!(t.enter(Duration::from_secs(1)).is_ok());
+            entered_tx.send(()).unwrap();
+            std::thread::sleep(Duration::from_millis(20));
+            t.leave();
+        });
+        entered_rx.recv_timeout(Duration::from_secs(1)).unwrap();
+        drop(runner);
+        worker.join().unwrap();
+        assert_eq!(releases.load(Ordering::SeqCst), 1);
+
+        // Drop while lock thread is blocked in OsMutex::wait: releases immediately after wait returns.
+        let (entered_tx, entered_rx) = mpsc::channel();
+        let (unblock_tx, unblock_rx) = mpsc::channel();
+        let unblock_rx = Arc::new(Mutex::new(unblock_rx));
+        let releases = Arc::new(AtomicUsize::new(0));
+        let runner = turns::Turns::start(MockMutex {
+            behavior: Arc::new(move |_| {
+                let _ = entered_tx.send(());
+                let _ = unblock_rx.lock().unwrap().recv();
+                turns::Wait::Held
+            }),
+            releases: releases.clone(),
+        });
+        let t = runner.turns.clone();
+        let waiter = std::thread::spawn(move || t.enter(Duration::from_millis(200)));
+        entered_rx.recv_timeout(Duration::from_secs(1)).unwrap();
+        let drop_thread = std::thread::spawn(move || drop(runner));
+        std::thread::sleep(Duration::from_millis(10));
+        unblock_tx.send(()).unwrap();
+        drop_thread.join().unwrap();
+        assert_eq!(waiter.join().unwrap(), Err(Blocked::Other));
+        assert_eq!(releases.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn handles_timed_out_and_failed_mutex_waits_and_draining() {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let releases = Arc::new(AtomicUsize::new(0));
+        let c = calls.clone();
+        let runner = turns::Turns::start(MockMutex {
+            behavior: Arc::new(move |_| match c.fetch_add(1, Ordering::SeqCst) {
+                0 => turns::Wait::TimedOut,
+                _ => turns::Wait::Failed,
+            }),
+            releases: releases.clone(),
+        });
+        assert!(runner.turns.enter(Duration::from_secs(1)).is_ok());
+        let nested = runner.turns.clone();
+        assert!(nested.enter(Duration::ZERO).is_ok());
+        nested.leave();
+
+        // While active past TURN, another thread sees Blocked::Ours once draining begins.
+        let t = runner.turns.clone();
+        let (done_tx, done_rx) = mpsc::channel();
+        std::thread::sleep(TURN + Duration::from_millis(15));
+        let blocked = std::thread::spawn(move || {
+            let res = t.enter(Duration::ZERO);
+            done_tx.send(res).unwrap();
+        });
+        assert_eq!(done_rx.recv_timeout(Duration::from_secs(1)).unwrap(), Err(Blocked::Ours));
+        blocked.join().unwrap();
+
+        runner.turns.leave();
+        let gate = Arc::new((Mutex::new(false), Condvar::new()));
+        let g = gate.clone();
+        let t = runner.turns.clone();
+        let next = std::thread::spawn(move || {
+            let res = t.enter(Duration::from_secs(1));
+            assert!(res.is_ok());
+            t.leave();
+            *g.0.lock().unwrap() = true;
+            g.1.notify_one();
+        });
+        let (m, cv) = &*gate;
+        let guard = m.lock().unwrap();
+        let (guard, _) = cv.wait_timeout_while(guard, Duration::from_secs(1), |done| !*done).unwrap();
+        assert!(*guard);
+        next.join().unwrap();
+        drop(runner);
+        assert_eq!(releases.load(Ordering::SeqCst), 0, "Wait::Failed never calls release()");
     }
 }

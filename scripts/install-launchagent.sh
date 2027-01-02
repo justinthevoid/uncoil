@@ -15,6 +15,11 @@ if [[ ! -x "${REPO_ROOT}/target/release/uncoild" || ! -x "${REPO_ROOT}/target/re
   exit 1
 fi
 
+DOMAIN="gui/$(id -u)"
+if launchctl bootout "${DOMAIN}/${LABEL}" 2>/dev/null; then
+  sleep 1
+fi
+
 mkdir -p "${BIN_DIR}" "${PLIST_DIR}" "${SUPPORT_DIR}" "${DAEMON_APP}/Contents/MacOS"
 install -m 0755 "${REPO_ROOT}/target/release/uncoild" "${DAEMON_BIN}"
 
@@ -90,10 +95,6 @@ cat > "${PLIST_PATH}" <<EOF
 </plist>
 EOF
 
-DOMAIN="gui/$(id -u)"
-if launchctl bootout "${DOMAIN}/${LABEL}" 2>/dev/null; then
-  sleep 1
-fi
 launchctl bootstrap "${DOMAIN}" "${PLIST_PATH}"
 echo "Installed ${LABEL} (${DAEMON_APP}, ${BIN_DIR}/uncoil)"
 echo "Ensure ${BIN_DIR} is on your PATH to invoke 'uncoil' directly."
