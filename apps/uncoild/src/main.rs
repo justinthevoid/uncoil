@@ -511,12 +511,17 @@ fn spawn_renderer(shared: Arc<Shared>, dev: LiveDevice) {
             let mut hw_dark = false;
             // following the display with the firmware effect failed (logged once until it works again)
             let mut hw_failing = false;
+            let mut last_hw_try = Instant::now();
             // Keep trying every second so a mouse that wakes after the display gets its lighting promptly.
             let mut needs_prepare = false;
             let mut prepare_retry = pace::Backoff::new(PREPARE_RETRY, PREPARE_RETRY);
             let mut io_errors = 0u32;
             let mut frame_retry_at = None;
             let mut last_ping = Instant::now();
+            let mut wireless = (dev.endpoint.connection == "dongle").then(|| pace::WirelessWatch::new(Instant::now()));
+            let mouse_activity = (wireless.is_some() && dev.def.kind == device::Kind::Mouse)
+                .then(uncoil_hid::idle::MouseActivity::start)
+                .flatten();
             let mut jobs_open = true;
             let mut gen = u32::MAX;
             let mut desk_gen = u32::MAX;
@@ -553,32 +558,93 @@ fn spawn_renderer(shared: Arc<Shared>, dev: LiveDevice) {
                         // editing the config means "use the software effect again"
                         *hw_state.lock().unwrap() = None;
                         hw_dark = false;
+                        hw_failing = false;
                         needs_prepare = true;
                         prepare_retry.reset();
                     }
                 }
+                let level = shared.level();
+                let dark = level <= 0.0;
                 let w = shared.wake.load(Ordering::Relaxed);
                 if w != wake {
                     wake = w;
                     io_errors = 0;
                     frame_retry_at = None;
                     prepare_retry.reset();
+                    if let Some(wl) = &mut wireless {
+                        wl.mark_awake(start);
+                    }
                     if hw.is_some() {
                         // count it as dark, so the effect is applied again below, and tried until it goes through
                         hw_dark = true;
+                        hw_failing = false;
                     } else {
                         needs_prepare = true;
                     }
                 }
+                if !dark && !needs_prepare {
+                    if let Some(wl) = wireless.as_mut() {
+                        let idle = if def.kind == device::Kind::Mouse {
+                            mouse_activity.as_ref().and_then(uncoil_hid::idle::MouseActivity::since_last_activity)
+                        } else {
+                            uncoil_hid::idle::since_last_input()
+                        };
+                        if wl.due(start, idle) {
+                            match dev.ask(&uncoil_core::proto::get_device_mode(dev.tid())) {
+                                Ok(st) => {
+                                    io_errors = 0;
+                                    match wl.note(st, Instant::now()) {
+                                        pace::WirelessEvent::Slept => {
+                                            shown.forget();
+                                            log::line(&format!(
+                                                "{} is asleep or unavailable; pausing lighting",
+                                                dev.def.name
+                                            ));
+                                        }
+                                        pace::WirelessEvent::Woke => {
+                                            log::line(&format!("{} woke; restoring lighting", dev.def.name));
+                                            if hw.is_some() {
+                                                hw_dark = true;
+                                                hw_failing = false;
+                                            } else if streams {
+                                                needs_prepare = true;
+                                                prepare_retry.reset();
+                                            }
+                                        }
+                                        pace::WirelessEvent::None => {}
+                                    }
+                                }
+                                Err(e) if uncoil_hid::guard::is_busy(&e) => {
+                                    wl.defer(Instant::now());
+                                }
+                                Err(e) if retry_io(&e, &mut io_errors) => {
+                                    dev.errors += 1;
+                                    wl.defer(Instant::now());
+                                }
+                                Err(e) => {
+                                    log_lost(&dev, &e);
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                }
+                let wireless_asleep = wireless.as_ref().is_some_and(pace::WirelessWatch::is_asleep);
                 if needs_prepare && hw.is_none() && prepare_retry.due(start) {
                     shown.forget();
                     let res = dev.prepare();
                     match res {
                         Ok(uncoil_core::proto::Status::Ok) => {
+                            if !prepare_retry.first_attempt() {
+                                log::line(&format!("re-prepared {}", dev.def.name));
+                            }
                             needs_prepare = false;
                             io_errors = 0;
                             dark_frames = 0;
                             prepare_retry.reset();
+                            if let Some(wl) = &mut wireless {
+                                wl.mark_awake(Instant::now());
+                            }
                         }
                         Ok(st) => {
                             if prepare_retry.first_attempt() {
@@ -603,10 +669,12 @@ fn spawn_renderer(shared: Arc<Shared>, dev: LiveDevice) {
                         }
                     }
                 }
-                let level = shared.level();
-                let dark = level <= 0.0;
                 let scene = cfg.effect.is_still().then_some(pace::Scene { config: g, look, desk: dg, level });
-                if !needs_prepare && (hw.is_some() || !streams) && last_ping.elapsed() >= Duration::from_secs(2) {
+                if wireless.is_none()
+                    && !needs_prepare
+                    && (hw.is_some() || !streams)
+                    && last_ping.elapsed() >= Duration::from_secs(2)
+                {
                     // These endpoints have no frames to reveal a disconnect.
                     last_ping = Instant::now();
                     match dev.query(&uncoil_core::proto::get_device_mode(dev.tid())) {
@@ -623,22 +691,51 @@ fn spawn_renderer(shared: Arc<Shared>, dev: LiveDevice) {
                     shown.forget();
                     // firmware effect: just follow the display (off while it is off)
                     // only a change that went through counts, so a failed one is tried again next tick
-                    if dark != hw_dark {
+                    if wireless_asleep {
+                        if dark {
+                            hw_dark = true;
+                            hw_failing = false;
+                        }
+                    } else if dark != hw_dark && (!hw_failing || last_hw_try.elapsed() >= PREPARE_RETRY) {
+                        last_hw_try = Instant::now();
                         let res = if dark { apply_hw(&mut dev, &HwEffect::Off) } else { apply_hw(&mut dev, e) };
                         match res {
                             Ok(()) => {
+                                if hw_failing {
+                                    log::line(&format!("firmware effect on {} restored", dev.def.name));
+                                }
                                 hw_dark = dark;
                                 hw_failing = false;
+                                io_errors = 0;
+                                if let Some(wl) = &mut wireless {
+                                    wl.mark_awake(Instant::now());
+                                }
+                            }
+                            Err(e) if is_hid_error(&e) => {
+                                if !retry_io(&e, &mut io_errors) {
+                                    log_lost(&dev, &e);
+                                    break;
+                                }
+                                dev.errors += 1;
+                                if !hw_failing {
+                                    hw_failing = true;
+                                    let why = transport::annotate_hid_message(&format!("{e:#}"));
+                                    log::line(&format!(
+                                        "firmware effect on {} failed: {why}; trying again",
+                                        dev.def.name
+                                    ));
+                                }
                             }
                             Err(e) if !hw_failing => {
                                 hw_failing = true;
-                                log::line(&format!("firmware effect on {} failed: {e:#}", dev.def.name));
+                                log::line(&format!("firmware effect on {} failed: {e:#}; trying again", dev.def.name));
                             }
                             Err(_) => {}
                         }
                     }
                 } else if streams
                     && !needs_prepare
+                    && !wireless_asleep
                     && (!dark || dark_frames < 3)
                     && (dark || !shown.settled(scene, start))
                     && frame_retry_at.is_none_or(|retry| start >= retry)
@@ -711,7 +808,7 @@ fn spawn_renderer(shared: Arc<Shared>, dev: LiveDevice) {
                     );
                 }
 
-                let target = if dark || hw.is_some() || !streams || needs_prepare {
+                let target = if dark || hw.is_some() || !streams || wireless_asleep || needs_prepare {
                     Duration::from_millis(250)
                 } else if shown.settled(scene, start) {
                     pace::REST.max(min_frame_interval)
@@ -740,10 +837,19 @@ fn spawn_renderer(shared: Arc<Shared>, dev: LiveDevice) {
                                     *hw_state.lock().unwrap() = Some(e.clone());
                                     hw = Some(e);
                                     hw_dark = false;
+                                    hw_failing = false;
+                                    if let Some(wl) = &mut wireless {
+                                        wl.mark_awake(Instant::now());
+                                    }
                                 }
                                 exec::Lighting::Software => {
                                     *hw_state.lock().unwrap() = None;
                                     hw = None;
+                                    hw_failing = false;
+                                    shown.forget();
+                                    if let Some(wl) = &mut wireless {
+                                        wl.mark_awake(Instant::now());
+                                    }
                                 }
                                 exec::Lighting::Unchanged => {}
                             }
@@ -776,10 +882,18 @@ fn log_lost(dev: &LiveDevice, error: &anyhow::Error) {
 
 /// Show a firmware effect for this session (not saved to the device).
 fn apply_hw(dev: &mut LiveDevice, e: &HwEffect) -> Result<()> {
-    let led = dev.def.hw_effects.as_ref().map_or(0, |h| h.led);
-    let r = e.report(dev.tid(), Storage::Session, led)?;
-    uncoil_core::proto::query_ok(dev, &r)?;
+    let def = dev.def.clone();
+    let leds = def.hw_effects.as_ref().map_or(&[0u8][..], |h| h.target_leds());
+    for &led in leds {
+        let r = e.report(dev.tid(), Storage::Session, led)?;
+        uncoil_core::proto::query_ok(dev, &r)?;
+    }
     Ok(())
+}
+
+/// Whether `e` wraps a transport-level HID failure (the OS handle may be dead and needs reopening).
+fn is_hid_error(e: &anyhow::Error) -> bool {
+    e.chain().any(|cause| cause.is::<hidapi::HidError>())
 }
 
 /// `uncoild --fake`: serve the control pipe for fake devices (no hardware, no lighting). For trying the CLI
@@ -858,4 +972,22 @@ fn mtime(p: &std::path::Path) -> Option<SystemTime> {
 
 fn unix_now() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_hid_error;
+
+    #[test]
+    fn identifies_transport_hid_errors() {
+        let direct = anyhow::Error::new(hidapi::HidError::HidApiError { message: "os error 1167".into() });
+        assert!(is_hid_error(&direct));
+
+        let wrapped =
+            anyhow::Error::new(hidapi::HidError::HidApiError { message: "os error 31".into() }).context("wrapper");
+        assert!(is_hid_error(&wrapped));
+
+        assert!(!is_hid_error(&anyhow::anyhow!("0F/02 failed: Timeout")));
+        assert!(!is_hid_error(&anyhow::Error::new(uncoil_hid::guard::Busy("mouse".into()))));
+    }
 }

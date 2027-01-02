@@ -137,8 +137,23 @@ def check(path: Path, d: dict, experimental: bool, keyids: dict, err) -> None:
 
     if "hw_effects" in d:
         hw = d["hw_effects"]
-        if not isinstance(hw.get("led", 0), int) or not 0 <= hw.get("led", 0) <= 0xFF:
-            e("hw_effects.led is not a byte")
+        allowed = {"led", "leds", "effects"}
+        if set(hw) - allowed:
+            e(f"[hw_effects]: unknown keys {sorted(set(hw) - allowed)}")
+        if "led" in hw and "leds" in hw:
+            e("hw_effects: specify either led or leds, not both")
+        if "led" in hw:
+            led = hw["led"]
+            if isinstance(led, bool) or not isinstance(led, int) or not 0 <= led <= 0xFF:
+                e("hw_effects.led is not a byte")
+        if "leds" in hw:
+            leds = hw["leds"]
+            if not isinstance(leds, list) or not 1 <= len(leds) <= 16:
+                e("hw_effects.leds must be a list of 1 to 16 bytes")
+            elif any(isinstance(x, bool) or not isinstance(x, int) or not 0 <= x <= 0xFF for x in leds):
+                e("hw_effects.leds entries must be bytes")
+            elif len(set(leds)) != len(leds):
+                e("hw_effects.leds has duplicate entries")
         bad = set(hw.get("effects", [])) - EFFECTS
         if bad:
             e(f"unknown hw effects {sorted(bad)}")

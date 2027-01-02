@@ -335,6 +335,16 @@ Firmware effects replace streamed frames: after `effect.hw` the renderer stops s
 the effect after the PC wakes (until the device takes it), turns it off while the display is off, and checks
 every 2 s that the device is still there. Any config change (or `effect.software`) brings back the software effect.
 
+For wireless receivers (`connection = "dongle"`), `pace::WirelessWatch` stays silent while activity is
+recent (`< 30 s` idle) and while the display is off. For wireless mice, activity comes from
+`uncoil_hid::idle::MouseActivity` (Windows ref-counted `RIM_TYPEMOUSE` Raw Input reading only `RAWINPUTHEADER`
+while a dongle mouse is open; macOS mouse-only `CGEventSourceSecondsSinceLastEventType`), so a mouse that
+sleeps while typing is still caught; other dongle devices use whole-PC idle (`uncoil_hid::idle::since_last_input`).
+Once idle `>= 30 s`, it checks `00/84` every 15 s; on `0x04` (timeout), lighting and background polling pause
+(leaving only a slow 60 s fallback to avoid periodic lock stalls on other devices) and probe immediately when
+activity resumes. When it answers `0x02` (ok) again, software lighting is re-prepared and session firmware
+effects are re-applied.
+
 ## Sharing devices with other programs
 
 **The device lock.** OpenRGB takes a named mutex, `Global\RazerLinkReadWriteGuardMutex`, around every report

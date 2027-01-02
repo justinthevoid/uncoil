@@ -210,11 +210,27 @@ pub enum LayoutDef {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct HwEffectsDef {
-    /// LED / region id the effect targets (0 whole device, 5 keyboard backlight).
+    /// Single LED / region id the effect targets (0 whole device, 5 keyboard backlight).
+    /// Used when `leds` is empty.
     #[serde(default)]
     pub led: u8,
+    /// Multiple LED / region ids the effect targets, in order, for devices whose firmware ignores
+    /// whole-device LED `0x00` on `0F/02` (e.g. Naga V3 Pro: `[0x01, 0x04, 0x05]`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub leds: Vec<u8>,
     /// Effect names this device runs (see `features::hw_effect`).
     pub effects: Vec<String>,
+}
+
+impl HwEffectsDef {
+    /// LED / region ids that `0F/02` firmware effects are sent to, in order.
+    pub fn target_leds(&self) -> &[u8] {
+        if self.leds.is_empty() {
+            std::slice::from_ref(&self.led)
+        } else {
+            &self.leds
+        }
+    }
 }
 
 /// `[dpi]`: required with the `dpi` feature.
@@ -536,6 +552,20 @@ impl DeviceDef {
             bail!("features has \"hw_effects\" but there is no [hw_effects] section");
         }
         if let Some(h) = &self.hw_effects {
+            if !h.leds.is_empty() {
+                if h.led != 0 {
+                    bail!("[hw_effects]: specify either led or leds, not both");
+                }
+                if h.leds.len() > 16 {
+                    bail!("[hw_effects]: more than 16 leds");
+                }
+                let mut seen = std::collections::HashSet::new();
+                for &id in &h.leds {
+                    if !seen.insert(id) {
+                        bail!("[hw_effects]: led 0x{id:02X} listed twice");
+                    }
+                }
+            }
             if h.effects.len() > 16 {
                 bail!("[hw_effects]: more than 16 effects");
             }
@@ -1292,5 +1322,28 @@ mod tests {
         let ex = DeviceDef::from_toml(&base.replace("release_delta = 256", "release_delta = 256\nexclude_keys = [31]"))
             .unwrap();
         assert_eq!(ex.actuation_keys().into_iter().map(|k| k.id).collect::<Vec<_>>(), vec![127]);
+    }
+
+    #[test]
+    fn hw_effects_target_leds_single_and_multi() {
+        let with_hw = |body: &str| {
+            let src = LIT.replace(
+                "features = [\"lighting\", \"keymap\"]",
+                "features = [\"lighting\", \"hw_effects\", \"keymap\"]",
+            ) + &format!("\n[hw_effects]\n{body}\neffects = [\"off\", \"static\"]\n");
+            DeviceDef::from_toml(&src)
+        };
+        assert_eq!(with_hw("").unwrap().hw_effects.unwrap().target_leds(), &[0x00]);
+        assert_eq!(with_hw("led = 0x05").unwrap().hw_effects.unwrap().target_leds(), &[0x05]);
+        assert_eq!(
+            with_hw("leds = [0x01, 0x04, 0x05]").unwrap().hw_effects.unwrap().target_leds(),
+            &[0x01, 0x04, 0x05]
+        );
+        assert!(with_hw("led = 0x05\nleds = [0x01, 0x04]").is_err());
+        assert!(with_hw("leds = [0x01, 0x01]").is_err());
+        let too_many = (0u8..17).map(|i| format!("0x{i:02X}")).collect::<Vec<_>>().join(", ");
+        assert!(with_hw(&format!("leds = [{too_many}]")).is_err());
+        let naga = builtin().into_iter().find(|d| d.id == "razer-naga-v3-pro").unwrap();
+        assert_eq!(naga.hw_effects.unwrap().target_leds(), &[0x01, 0x04, 0x05]);
     }
 }

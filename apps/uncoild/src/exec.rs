@@ -436,22 +436,37 @@ pub fn run(
             if !hw.effects.iter().any(|e| e == a.effect.name()) {
                 bail!("{} does not run the {} effect (it runs: {})", def.name, a.effect.name(), hw.effects.join(", "));
             }
-            let report = a.effect.report(tid, a.storage, hw.led)?;
+            let reports: Vec<(u8, Report)> = hw
+                .target_leds()
+                .iter()
+                .map(|&led| Ok((led, a.effect.report(tid, a.storage, led)?)))
+                .collect::<Result<_>>()?;
             let mut log = vec![];
             if a.storage == Storage::Onboard {
                 // the device has no getter for its saved effect, so there is no before-state to record
                 let after = serde_json::to_string(&a.effect).unwrap_or_default();
                 let e = JournalEntry { after, ..JournalEntry::new(def, "effect") };
                 journal.record(&e, State::Pending);
-                if let Err(err) = query_ok(t, &report) {
-                    let after = format!("{}; failed: {err:#}", e.after);
-                    journal.record(&JournalEntry { after, ..e }, State::Failed);
-                    return Err(err);
+                let mut applied = Vec::new();
+                for (led, report) in &reports {
+                    if let Err(err) = query_ok(t, report) {
+                        let after = if applied.is_empty() {
+                            format!("{}; failed on led 0x{led:02X}: {err:#}", e.after)
+                        } else {
+                            let done = applied.iter().map(|l| format!("0x{l:02X}")).collect::<Vec<_>>().join(", ");
+                            format!("{}; applied leds {done}; failed on led 0x{led:02X}: {err:#}", e.after)
+                        };
+                        journal.record(&JournalEntry { after, ..e }, State::Failed);
+                        return Err(err);
+                    }
+                    applied.push(*led);
                 }
                 journal.record(&e, State::Done);
                 log.push(format!("ONBOARD WRITE {}: firmware effect {} saved to the device", def.id, a.effect.name()));
             } else {
-                query_ok(t, &report)?;
+                for (_, report) in &reports {
+                    query_ok(t, report)?;
+                }
             }
             Ok(Outcome {
                 result: ipc::raw(&EffectState { effect: Some(a.effect.clone()), storage: a.storage }),
@@ -1598,6 +1613,87 @@ mod tests {
         assert!(e.unwrap_err().to_string().contains("does not run"));
         let back = go(&mut dev, &def, 0x1F, &Command::EffectSoftware, &j).unwrap();
         assert_eq!(back.lighting, Lighting::Software);
+    }
+
+    #[test]
+    fn multi_led_hardware_effects_session_onboard_and_partial_failure() {
+        let naga = builtin().into_iter().find(|d| d.id == "razer-naga-v3-pro").unwrap();
+        // session-only: sends 0F/02 for each target LED (0x01, 0x04, 0x05) with storage 0 and no onboard log
+        let mut dev = FakeDevice::for_def(&naga);
+        let (j, path) = journal();
+        let show = cmd("effect.hw", json!({"effect": "static #00ffff"}));
+        let out = go(&mut dev, &naga, 0x1F, &show, &j).unwrap();
+        assert_eq!(
+            out.lighting,
+            Lighting::Hardware(HwEffect::Static { color: uncoil_core::color::Rgb(0, 0xFF, 0xFF) })
+        );
+        assert!(out.log.is_empty(), "session effects are not onboard writes");
+        let sent_hw: Vec<_> = dev.sent().into_iter().filter(|(c, id, _)| (*c, *id) == (0x0F, 0x02)).collect();
+        assert_eq!(
+            sent_hw,
+            vec![
+                (0x0F, 0x02, vec![0, 0x01, 1, 0, 0, 1, 0, 0xFF, 0xFF]),
+                (0x0F, 0x02, vec![0, 0x04, 1, 0, 0, 1, 0, 0xFF, 0xFF]),
+                (0x0F, 0x02, vec![0, 0x05, 1, 0, 0, 1, 0, 0xFF, 0xFF]),
+            ]
+        );
+        assert!(!path.exists());
+
+        // onboard write: passes Naga's 0F/80 read-only check, sends storage 1 to all three LEDs, journals pending+done
+        let mut dev = FakeDevice::for_def(&naga);
+        let save = cmd("effect.hw", json!({"effect": "static #00ffff", "storage": "onboard", "write": true}));
+        let out = go(&mut dev, &naga, 0x1F, &save, &j).unwrap();
+        assert_eq!(out.log.len(), 1);
+        let sent_hw: Vec<_> = dev.sent().into_iter().filter(|(c, id, _)| (*c, *id) == (0x0F, 0x02)).collect();
+        assert_eq!(
+            sent_hw,
+            vec![
+                (0x0F, 0x02, vec![1, 0x01, 1, 0, 0, 1, 0, 0xFF, 0xFF]),
+                (0x0F, 0x02, vec![1, 0x04, 1, 0, 0, 1, 0, 0xFF, 0xFF]),
+                (0x0F, 0x02, vec![1, 0x05, 1, 0, 0, 1, 0, 0xFF, 0xFF]),
+            ]
+        );
+        let lines: Vec<serde_json::Value> =
+            std::fs::read_to_string(&path).unwrap().lines().map(|l| serde_json::from_str(l).unwrap()).collect();
+        assert_eq!(lines.len(), 2);
+        assert_eq!(lines[0]["state"], "pending");
+        assert_eq!(lines[1]["state"], "done");
+        let _ = std::fs::remove_file(&path);
+
+        // partial failure on LED 0x04: stops before LED 0x05 and journals applied 0x01 and failed 0x04
+        struct FailLed {
+            dev: FakeDevice,
+            fail_led: u8,
+            hw_leds: Vec<u8>,
+        }
+        impl Transport for FailLed {
+            fn query(&mut self, r: &Report) -> Result<proto::Reply> {
+                if (r.class, r.id) == (0x0F, 0x02) {
+                    let led = r.args.get(1).copied().unwrap_or(0);
+                    self.hw_leds.push(led);
+                    if led == self.fail_led {
+                        bail!("simulated failure on led 0x{led:02X}");
+                    }
+                }
+                self.dev.query(r)
+            }
+
+            fn query_once(&mut self, r: &Report) -> Result<proto::Reply, proto::QueryOnceError> {
+                self.query(r).map_err(proto::QueryOnceError::AfterSend)
+            }
+        }
+        let mut t = FailLed { dev: FakeDevice::for_def(&naga), fail_led: 0x04, hw_leds: Vec::new() };
+        let err = run(&mut t, &naga, 0x1F, &save, &j, &mut Checks::new(&naga)).unwrap_err();
+        assert!(err.to_string().contains("0x04"), "{err}");
+        assert_eq!(t.hw_leds, vec![0x01, 0x04], "must stop before LED 0x05");
+        let lines: Vec<serde_json::Value> =
+            std::fs::read_to_string(&path).unwrap().lines().map(|l| serde_json::from_str(l).unwrap()).collect();
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(lines.len(), 2);
+        assert_eq!(lines[0]["state"], "pending");
+        assert_eq!(lines[1]["state"], "failed");
+        let after = lines[1]["after"].as_str().unwrap();
+        assert!(after.contains("0x01") && after.contains("0x04"), "{after}");
     }
 
     #[test]
