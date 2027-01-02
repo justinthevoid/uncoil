@@ -218,7 +218,7 @@ fn fake_server(
                 id::REQUEST_CONTROLLER_DATA => {
                     let asked = if p.len() == 4 { u32::from_le_bytes([p[0], p[1], p[2], p[3]]) } else { 0 };
                     assert_eq!(asked, server_version.unwrap_or(0).min(MAX_VERSION));
-                    reply(&mut s, id, &controllers[dev as usize]);
+                    s.write_all(&packet(dev, id, &controllers[dev as usize])).unwrap();
                 }
                 id::SET_CUSTOM_MODE => tx.send(Seen::CustomMode(dev)).unwrap(),
                 id::UPDATE_LEDS => {
@@ -301,4 +301,311 @@ fn a_closed_server_is_an_error_not_a_hang() {
     // nothing listening at all: connecting fails fast
     let free = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
     assert!(Client::connect(free, "uncoil", Duration::from_millis(500)).is_err());
+}
+
+fn minimal_raw_controller(zones_count: u16, colors_count: u16, matrix: Option<(u16, u32, u32, &[u32])>) -> Vec<u8> {
+    let mut b = Block(vec![]);
+    b.u32(0).u32(device_type::GPU as u32).text("GPU").text("Vendor");
+    for _ in 0..4 {
+        b.text("x");
+    }
+    b.u16(0).u32(0); // modes, active mode
+    if let Some((matrix_len, h, w, map)) = matrix {
+        b.u16(1).text("Zone").u32(2).u32(1).u32(1).u32(1);
+        b.u16(matrix_len).u32(h).u32(w);
+        for &cell in map {
+            b.u32(cell);
+        }
+        // trailing unaligned byte when matrix_len > 8 + 4 * map.len()
+        let extra = usize::from(matrix_len).saturating_sub(8 + 4 * map.len());
+        b.0.extend(std::iter::repeat_n(0u8, extra));
+        b.u16(0).u32(0); // v5 segments, zone flags
+    } else {
+        b.u16(zones_count);
+    }
+    b.u16(0); // leds
+    b.u16(colors_count);
+    b.0.extend(std::iter::repeat_n(0u8, 4 * usize::from(colors_count)));
+    b.u16(0).u32(0); // v5 alt names, flags
+    let size = b.0.len() as u32;
+    b.0[..4].copy_from_slice(&size.to_le_bytes());
+    b.0
+}
+
+#[test]
+fn oversized_zones_colors_and_degenerate_matrices_are_refused() {
+    // Reject zones_count > MAX_ZONES immediately, even with no zone data following.
+    let mut truncated_zones = Block(vec![]);
+    truncated_zones.u32(0).u32(0).text("GPU").text("Vendor");
+    for _ in 0..4 {
+        truncated_zones.text("x");
+    }
+    truncated_zones.u16(0).u32(0).u16((MAX_ZONES + 1) as u16);
+    assert!(parse_controller(&truncated_zones.0, 5).is_err());
+    assert!(parse_controller(&minimal_raw_controller((MAX_ZONES + 1) as u16, 0, None), 5).is_err());
+
+    // Reject colors > MAX_LEDS.
+    assert!(parse_controller(&minimal_raw_controller(0, (MAX_LEDS + 1) as u16, None), 5).is_err());
+
+    // Reject degenerate and unaligned matrices.
+    for (mlen, h, w, cells) in [
+        (8, 0, u32::MAX, &[][..]),
+        (8, 0, 0, &[][..]),
+        (12, 0, 1, &[0][..]),
+        (12, 1, 0, &[0][..]),
+        (13, 1, 1, &[0][..]),
+    ] {
+        let block = minimal_raw_controller(1, 0, Some((mlen, h, w, cells)));
+        assert!(parse_controller(&block, 5).is_err(), "mlen={mlen} h={h} w={w}");
+    }
+}
+
+fn read_client_packet(s: &mut TcpStream) -> (u32, u32, Vec<u8>) {
+    let mut h = [0u8; 16];
+    s.read_exact(&mut h).unwrap();
+    let (dev, pkt_id, size) = header(&h).unwrap();
+    let mut payload = vec![0u8; size as usize];
+    s.read_exact(&mut payload).unwrap();
+    (dev, pkt_id, payload)
+}
+
+fn start_v5_server(f: impl FnOnce(TcpStream) + Send + 'static) -> (u16, thread::JoinHandle<()>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let handle = thread::spawn(move || {
+        let (mut s, _) = listener.accept().unwrap();
+        let (_, pkt_id, _) = read_client_packet(&mut s);
+        assert_eq!(pkt_id, id::REQUEST_PROTOCOL_VERSION);
+        s.write_all(&packet(0, id::REQUEST_PROTOCOL_VERSION, &5u32.to_le_bytes())).unwrap();
+        let (_, pkt_id, _) = read_client_packet(&mut s);
+        assert_eq!(pkt_id, id::SET_CLIENT_NAME);
+        f(s);
+    });
+    (port, handle)
+}
+
+#[test]
+fn per_packet_id_header_caps_and_eof_without_large_alloc() {
+    let raw_hdr = |pkt_id: u32, size: u32| -> [u8; 16] {
+        let mut h = [0u8; 16];
+        h[..4].copy_from_slice(MAGIC);
+        h[8..12].copy_from_slice(&pkt_id.to_le_bytes());
+        h[12..16].copy_from_slice(&size.to_le_bytes());
+        h
+    };
+    assert!(header(&raw_hdr(id::REQUEST_PROTOCOL_VERSION, 5)).is_err());
+    assert!(header(&raw_hdr(id::REQUEST_CONTROLLER_COUNT, 5)).is_err());
+    assert!(header(&raw_hdr(id::DEVICE_LIST_UPDATED, 1)).is_err());
+    assert!(header(&raw_hdr(id::REQUEST_PROTOCOL_VERSION, 4)).is_ok());
+    assert!(header(&raw_hdr(id::REQUEST_CONTROLLER_COUNT, 4)).is_ok());
+    assert!(header(&raw_hdr(id::DEVICE_LIST_UPDATED, 0)).is_ok());
+
+    let (port, server) = start_v5_server(|mut s| {
+        let (_, pkt_id, _) = read_client_packet(&mut s);
+        assert_eq!(pkt_id, id::REQUEST_CONTROLLER_COUNT);
+        s.write_all(&packet(0, id::REQUEST_CONTROLLER_COUNT, &1u32.to_le_bytes())).unwrap();
+        let (_, pkt_id, _) = read_client_packet(&mut s);
+        assert_eq!(pkt_id, id::REQUEST_CONTROLLER_DATA);
+        let mut h = [0u8; 16];
+        h[..4].copy_from_slice(MAGIC);
+        h[8..12].copy_from_slice(&id::REQUEST_CONTROLLER_DATA.to_le_bytes());
+        h[12..16].copy_from_slice(&MAX_PACKET.to_le_bytes());
+        let _ = s.write_all(&h);
+        let _ = s.shutdown(std::net::Shutdown::Write);
+    });
+    let mut c = Client::connect(port, "uncoil", Duration::from_secs(2)).unwrap();
+    let err = c.controllers().unwrap_err();
+    assert_eq!(err.kind(), io::ErrorKind::UnexpectedEof, "{err}");
+    server.join().unwrap();
+}
+
+#[test]
+fn partial_header_and_unrelated_packet_refuse_v0_fallback() {
+    let run_case = |bytes: Vec<u8>| {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let (done_tx, done_rx) = mpsc::channel();
+        let handle = thread::spawn(move || {
+            let (mut s, _) = listener.accept().unwrap();
+            let _ = read_client_packet(&mut s);
+            let _ = s.write_all(&bytes);
+            let _ = done_rx.recv();
+        });
+        let res = Client::connect(port, "uncoil", Duration::from_secs(1));
+        let _ = done_tx.send(());
+        handle.join().unwrap();
+        res
+    };
+
+    let t1 = thread::spawn(move || run_case(b"ORGB".to_vec()));
+    let t2 = thread::spawn(move || run_case(packet(0, 51, b"OpenRGB\0")));
+    let r1 = t1.join().unwrap();
+    let r2 = t2.join().unwrap();
+    assert!(r1.is_err(), "partial header must not fall back to v0");
+    assert!(r2.is_err(), "unrelated packet must not fall back to v0");
+}
+
+#[test]
+fn mid_scan_device_list_updated_retries_and_verifies_dev_index() {
+    // Case A: DEVICE_LIST_UPDATED during dev=1 triggers a full restart and returns the fresh snapshot.
+    let (port, server) = start_v5_server(|mut s| {
+        let first = controller_block(5, 0, "First", "ASUS", &[("Z", 1, 1, None)], 0);
+        let old_second = controller_block(5, 2, "OldSecond", "NVIDIA", &[("Z", 1, 1, None)], 0);
+        let fresh = controller_block(5, 1, "Fresh", "Corsair", &[("Z", 1, 1, None)], 0);
+
+        // Attempt 1
+        assert_eq!(read_client_packet(&mut s).1, id::REQUEST_CONTROLLER_COUNT);
+        s.write_all(&packet(0, id::REQUEST_CONTROLLER_COUNT, &2u32.to_le_bytes())).unwrap();
+        assert_eq!(read_client_packet(&mut s).0, 0);
+        s.write_all(&packet(0, id::REQUEST_CONTROLLER_DATA, &first)).unwrap();
+        assert_eq!(read_client_packet(&mut s).0, 1);
+        s.write_all(&packet(0, id::DEVICE_LIST_UPDATED, &[])).unwrap();
+        s.write_all(&packet(1, id::REQUEST_CONTROLLER_DATA, &old_second)).unwrap();
+
+        // Attempt 2
+        assert_eq!(read_client_packet(&mut s).1, id::REQUEST_CONTROLLER_COUNT);
+        s.write_all(&packet(0, id::REQUEST_CONTROLLER_COUNT, &1u32.to_le_bytes())).unwrap();
+        assert_eq!(read_client_packet(&mut s).0, 0);
+        s.write_all(&packet(0, id::REQUEST_CONTROLLER_DATA, &fresh)).unwrap();
+    });
+    let mut c = Client::connect(port, "uncoil", Duration::from_secs(2)).unwrap();
+    let list = c.controllers().unwrap();
+    assert_eq!(list.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), ["Fresh"]);
+    server.join().unwrap();
+
+    // Case B: constant DEVICE_LIST_UPDATED stops after MAX_LIST_RETRIES attempts.
+    let (port, server) = start_v5_server(|mut s| {
+        for _ in 0..MAX_LIST_RETRIES {
+            assert_eq!(read_client_packet(&mut s).1, id::REQUEST_CONTROLLER_COUNT);
+            s.write_all(&packet(0, id::DEVICE_LIST_UPDATED, &[])).unwrap();
+            s.write_all(&packet(0, id::REQUEST_CONTROLLER_COUNT, &0u32.to_le_bytes())).unwrap();
+        }
+    });
+    let mut c = Client::connect(port, "uncoil", Duration::from_secs(2)).unwrap();
+    assert!(c.controllers().is_err());
+    server.join().unwrap();
+
+    // Case C: mismatched dev index reply is skipped until the expected index arrives.
+    let (port, server) = start_v5_server(|mut s| {
+        let board = controller_block(5, 0, "Board", "ASUS", &[("Z", 1, 1, None)], 0);
+        let wrong = controller_block(5, 1, "Wrong", "Corsair", &[("Z", 1, 1, None)], 0);
+        let right = controller_block(5, 2, "Right", "NVIDIA", &[("Z", 1, 1, None)], 0);
+        assert_eq!(read_client_packet(&mut s).1, id::REQUEST_CONTROLLER_COUNT);
+        s.write_all(&packet(0, id::REQUEST_CONTROLLER_COUNT, &2u32.to_le_bytes())).unwrap();
+        assert_eq!(read_client_packet(&mut s).0, 0);
+        s.write_all(&packet(0, id::REQUEST_CONTROLLER_DATA, &board)).unwrap();
+        assert_eq!(read_client_packet(&mut s).0, 1);
+        s.write_all(&packet(0, id::REQUEST_CONTROLLER_DATA, &wrong)).unwrap();
+        s.write_all(&packet(1, id::REQUEST_CONTROLLER_DATA, &right)).unwrap();
+    });
+    let mut c = Client::connect(port, "uncoil", Duration::from_secs(2)).unwrap();
+    let list = c.controllers().unwrap();
+    assert_eq!(list.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), ["Board", "Right"]);
+    server.join().unwrap();
+}
+
+#[test]
+fn slow_loris_hits_total_deadline() {
+    let (port, server) = start_v5_server(|mut s| {
+        let p = packet(0, id::REQUEST_CONTROLLER_COUNT, &0u32.to_le_bytes());
+        for b in p {
+            if s.write_all(&[b]).is_err() {
+                return;
+            }
+            thread::sleep(Duration::from_millis(50));
+        }
+    });
+    let mut c = Client::connect(port, "uncoil", Duration::from_secs(2)).unwrap();
+    let start = Instant::now();
+    let err = c.reply_within(id::REQUEST_CONTROLLER_COUNT, None, Duration::from_millis(200), &mut 0).unwrap_err();
+    let elapsed = start.elapsed();
+    assert_eq!(err.kind(), io::ErrorKind::TimedOut, "{err}");
+    assert!(elapsed < Duration::from_millis(600), "elapsed {elapsed:?} should be bounded by total deadline");
+    drop(c);
+    server.join().unwrap();
+}
+
+#[test]
+fn poll_caps_packets_bounds_deadline_and_handles_half_headers() {
+    // 1. Packet cap: 64 unrelated packets drained on first poll; 65th (DEVICE_LIST_UPDATED) on second.
+    let (ready_tx, ready_rx) = mpsc::channel();
+    let (done_tx, done_rx) = mpsc::channel();
+    let (port, server) = start_v5_server(move |mut s| {
+        for _ in 0..MAX_POLL_PACKETS {
+            s.write_all(&packet(0, 51, &[])).unwrap();
+        }
+        s.write_all(&packet(0, id::DEVICE_LIST_UPDATED, &[])).unwrap();
+        let _ = ready_tx.send(());
+        let _ = done_rx.recv();
+    });
+    let mut c = Client::connect(port, "uncoil", Duration::from_secs(2)).unwrap();
+    ready_rx.recv().unwrap();
+    thread::sleep(Duration::from_millis(25));
+    assert!(!c.poll().unwrap(), "first poll must stop at MAX_POLL_PACKETS");
+    assert!(c.poll().unwrap(), "second poll must observe packet #65");
+    let _ = done_tx.send(());
+    server.join().unwrap();
+
+    // 2. Bounded deadline: stalled payload after header times out at POLL_WAIT (50 ms), not REPLY_WAIT (3 s).
+    let (ready_tx, ready_rx) = mpsc::channel();
+    let (done_tx, done_rx) = mpsc::channel();
+    let (port, server) = start_v5_server(move |mut s| {
+        let mut h = [0u8; 16];
+        h[..4].copy_from_slice(MAGIC);
+        h[8..12].copy_from_slice(&51u32.to_le_bytes());
+        h[12..16].copy_from_slice(&64u32.to_le_bytes());
+        s.write_all(&h).unwrap();
+        let _ = ready_tx.send(());
+        let _ = done_rx.recv();
+    });
+    let mut c = Client::connect(port, "uncoil", Duration::from_secs(2)).unwrap();
+    ready_rx.recv().unwrap();
+    thread::sleep(Duration::from_millis(25));
+    let start = Instant::now();
+    let err = c.poll().unwrap_err();
+    let elapsed = start.elapsed();
+    assert_eq!(err.kind(), io::ErrorKind::TimedOut, "{err}");
+    assert!(elapsed < Duration::from_millis(500), "poll took {elapsed:?}");
+    let _ = done_tx.send(());
+    server.join().unwrap();
+
+    // 3. Split header buffered cleanly across poll() calls.
+    let (step1_tx, step1_rx) = mpsc::channel();
+    let (go2_tx, go2_rx) = mpsc::channel();
+    let (step2_tx, step2_rx) = mpsc::channel();
+    let (done_tx, done_rx) = mpsc::channel();
+    let (port, server) = start_v5_server(move |mut s| {
+        let p = packet(0, id::DEVICE_LIST_UPDATED, &[]);
+        s.write_all(&p[..5]).unwrap();
+        let _ = step1_tx.send(());
+        go2_rx.recv().unwrap();
+        s.write_all(&p[5..]).unwrap();
+        let _ = step2_tx.send(());
+        let _ = done_rx.recv();
+    });
+    let mut c = Client::connect(port, "uncoil", Duration::from_secs(2)).unwrap();
+    step1_rx.recv().unwrap();
+    thread::sleep(Duration::from_millis(25));
+    assert!(!c.poll().unwrap());
+    go2_tx.send(()).unwrap();
+    step2_rx.recv().unwrap();
+    thread::sleep(Duration::from_millis(25));
+    assert!(c.poll().unwrap());
+    let _ = done_tx.send(());
+    server.join().unwrap();
+
+    // 4. Half-header EOF surfaces as ConnectionAborted instead of returning Ok(false) forever.
+    let (ready_tx, ready_rx) = mpsc::channel();
+    let (port, server) = start_v5_server(move |mut s| {
+        let p = packet(0, id::DEVICE_LIST_UPDATED, &[]);
+        s.write_all(&p[..5]).unwrap();
+        let _ = s.shutdown(std::net::Shutdown::Write);
+        let _ = ready_tx.send(());
+    });
+    let mut c = Client::connect(port, "uncoil", Duration::from_secs(2)).unwrap();
+    ready_rx.recv().unwrap();
+    thread::sleep(Duration::from_millis(25));
+    let err = c.poll().unwrap_err();
+    assert_eq!(err.kind(), io::ErrorKind::ConnectionAborted, "{err}");
+    server.join().unwrap();
 }

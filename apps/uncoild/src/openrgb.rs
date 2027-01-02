@@ -16,7 +16,7 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 use uncoil_core::config::{Config, OpenRgbDevice, OpenRgbLive, OpenRgbMode};
 use uncoil_core::owners::{self, Owner, Part};
 
@@ -238,6 +238,34 @@ fn write_settings(dir: &Path, live: &OpenRgbLive, holding: &[&Owner]) -> Result<
     Ok(true)
 }
 
+/// Modification time and size of `OpenRGB.json`, used to catch first-run detector writes.
+type SettingsStamp = (Option<SystemTime>, u64);
+
+fn settings_stamp(dir: &Path) -> Option<SettingsStamp> {
+    let meta = std::fs::metadata(dir.join("OpenRGB.json")).ok()?;
+    Some((meta.modified().ok(), meta.len()))
+}
+
+fn sync_settings_on_tick<'a>(
+    dir: &Path,
+    live: &mut OpenRgbLive,
+    holding: &mut Vec<&'a Owner>,
+    last_stamp: &mut Option<SettingsStamp>,
+    next: OpenRgbLive,
+    next_holding: Vec<&'a Owner>,
+) -> Result<bool, String> {
+    let current_stamp = settings_stamp(dir);
+    let file_changed = current_stamp != *last_stamp;
+    if next == *live && next_holding == *holding && !file_changed {
+        return Ok(false);
+    }
+    *live = next;
+    *holding = next_holding;
+    let changed = write_settings(dir, live, holding)?;
+    *last_stamp = settings_stamp(dir);
+    Ok(changed)
+}
+
 /// How often the server task looks at `config.json` for new exclusions or a new port, and at the running
 /// programs that light PC parts themselves.
 const WATCH: Duration = Duration::from_secs(2);
@@ -268,6 +296,7 @@ pub fn serve(cfg: &Config) -> Result<(), String> {
     // programs seen on the last look when they differed from `holding`, waiting for a second look to agree
     let mut changing: Option<Vec<&Owner>> = None;
     write_settings(&dir, &live, &holding)?;
+    let mut last_stamp = settings_stamp(&dir);
     close_running_openrgb();
     if running(OPENRGB_PROCESS) {
         return Err(ANOTHER_OPENRGB.into());
@@ -299,12 +328,7 @@ pub fn serve(cfg: &Config) -> Result<(), String> {
             let agreed = seen == holding || changing.as_ref() == Some(&seen);
             changing = (!agreed).then(|| seen.clone());
             let next_holding = if agreed { seen } else { holding.clone() };
-            if next == live && next_holding == holding {
-                continue;
-            }
-            live = next;
-            holding = next_holding;
-            if write_settings(&dir, &live, &holding)? {
+            if sync_settings_on_tick(&dir, &mut live, &mut holding, &mut last_stamp, next, next_holding)? {
                 break None;
             }
         };
@@ -627,5 +651,87 @@ mod tests {
         assert!(imp::Marker::exists(&name));
         drop(m);
         assert!(!imp::Marker::exists(&name));
+    }
+
+    #[test]
+    fn first_run_detectors_trigger_one_rewrite_and_no_loop() {
+        let dir = std::env::temp_dir().join(format!("uncoil-test-openrgb-watch-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let live = OpenRgbLive { exclude: vec!["NZXT Kraken".into()], ..OpenRgbLive::default() };
+        let icue: Vec<&Owner> = owners::shipped().iter().filter(|o| o.name == "Corsair iCUE").collect();
+        let mut cur_live = live.clone();
+        let mut cur_holding = icue.clone();
+
+        // Initial write before OpenRGB populates its detector list.
+        assert!(write_settings(&dir, &cur_live, &cur_holding).unwrap());
+        let mut last_stamp = settings_stamp(&dir);
+
+        // Unchanged file and config do not rewrite or restart.
+        assert!(!sync_settings_on_tick(
+            &dir,
+            &mut cur_live,
+            &mut cur_holding,
+            &mut last_stamp,
+            live.clone(),
+            icue.clone()
+        )
+        .unwrap());
+
+        // Simulate OpenRGB writing its full detector list on first run.
+        let populated = serde_json::json!({
+            "Detectors": {
+                "detectors": {
+                    "Corsair Vengeance RGB DRAM": true,
+                    "NZXT Kraken": true,
+                    "ASUS Aura Motherboard": true
+                }
+            },
+            "Server": {
+                "default_host": "127.0.0.1",
+                "default_port": live.port
+            }
+        });
+        let path = dir.join("OpenRGB.json");
+        std::fs::write(&path, serde_json::to_string(&populated).unwrap()).unwrap();
+
+        // Same live/holding, changed file -> rewrites once to disable matching detectors.
+        assert!(sync_settings_on_tick(
+            &dir,
+            &mut cur_live,
+            &mut cur_holding,
+            &mut last_stamp,
+            live.clone(),
+            icue.clone()
+        )
+        .unwrap());
+        let saved: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        let d = &saved["Detectors"]["detectors"];
+        assert_eq!(d["Corsair Vengeance RGB DRAM"], false);
+        assert_eq!(d["NZXT Kraken"], false);
+        assert_eq!(d["ASUS Aura Motherboard"], true);
+        assert_eq!(d["Razer Blackwidow 2019"], false);
+
+        // Next tick sees no change and does not trigger another restart.
+        assert!(!sync_settings_on_tick(
+            &dir,
+            &mut cur_live,
+            &mut cur_holding,
+            &mut last_stamp,
+            live.clone(),
+            icue.clone()
+        )
+        .unwrap());
+
+        // OpenRGB rewrites the file with different formatting (size changes) but same effective settings.
+        let reformatted = format!("{}\n  \n", serde_json::to_string(&saved).unwrap());
+        std::fs::write(&path, reformatted).unwrap();
+        let new_stamp = settings_stamp(&dir);
+        assert_ne!(new_stamp, last_stamp);
+        assert!(!sync_settings_on_tick(&dir, &mut cur_live, &mut cur_holding, &mut last_stamp, live, icue).unwrap());
+        assert_eq!(last_stamp, new_stamp);
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

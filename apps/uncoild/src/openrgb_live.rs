@@ -34,6 +34,18 @@ const REFRESH: Duration = Duration::from_secs(1);
 const MAX_FPS: u32 = 30;
 /// How often to look whether a program that lights PC parts itself started or quit (one process snapshot).
 const OWNER_CHECK: Duration = Duration::from_secs(3);
+/// Black frames sent to every driven device after the display fades out before idling.
+const DARK_FRAMES: u32 = 3;
+
+fn next_dark_frames(dark_frames: u32, dark: bool, sent_all: bool) -> u32 {
+    if !dark {
+        0
+    } else if sent_all {
+        dark_frames.saturating_add(1)
+    } else {
+        dark_frames
+    }
+}
 
 /// What the main loop, the desk and the status see of the live client.
 #[derive(Default)]
@@ -282,17 +294,21 @@ fn failure(e: &std::io::Error, port: u16) -> (OpenRgbState, String) {
     }
 }
 
-/// Compute this tick's colours for every driven device and send the ones that changed.
-fn send_frame(shared: &Shared, client: &mut Client, driven: &mut [Driven], level: f32) -> std::io::Result<()> {
-    let cfg = shared.config();
-    let t = shared.t0.elapsed().as_secs_f32();
-    let desk = shared.inputs.desk();
-    let presses = if cfg.effect.uses_keys() { shared.inputs.presses(t) } else { Vec::new() };
-    let inputs = desk.inputs(&presses, shared.inputs.audio());
-    let frame = cfg.effect.at_with(t, cfg.saturation, cfg.brightness * level, &inputs);
+/// Send this frame's colours for every driven device already placed on the desk. Returns `true` only when
+/// every driven device was placed and sent (or already up to date).
+fn send_frame_on_desk(
+    desk: &layout::Desk,
+    frame: &uncoil_core::effect::Frame<'_>,
+    client: &mut Client,
+    driven: &mut [Driven],
+) -> std::io::Result<bool> {
+    let mut sent_all = true;
     for d in driven {
         // not on the desk yet (the main loop rebuilds it within a tick)
-        let Some((_, placed)) = desk.devices.iter().find(|(_, p)| p.id == d.id) else { continue };
+        let Some((_, placed)) = desk.devices.iter().find(|(_, p)| p.id == d.id) else {
+            sent_all = false;
+            continue;
+        };
         let row = placed.positions.first();
         let colors: Vec<[u8; 3]> = (0..d.colors)
             .map(|i| match (row.and_then(|r| r.get(i)).copied().flatten(), d.names.get(i)) {
@@ -307,7 +323,19 @@ fn send_frame(shared: &Shared, client: &mut Client, driven: &mut [Driven], level
         d.last = colors;
         d.sent = Some(Instant::now());
     }
-    Ok(())
+    Ok(sent_all)
+}
+
+/// Compute this tick's colours for every driven device and send the ones that changed. Returns `true` only
+/// when every driven device was placed on the desk and sent (or already up to date).
+fn send_frame(shared: &Shared, client: &mut Client, driven: &mut [Driven], level: f32) -> std::io::Result<bool> {
+    let cfg = shared.config();
+    let t = shared.t0.elapsed().as_secs_f32();
+    let desk = shared.inputs.desk();
+    let presses = if cfg.effect.uses_keys() { shared.inputs.presses(t) } else { Vec::new() };
+    let inputs = desk.inputs(&presses, shared.inputs.audio());
+    let frame = cfg.effect.at_with(t, cfg.saturation, cfg.brightness * level, &inputs);
+    send_frame_on_desk(&desk, &frame, client, driven)
 }
 
 /// Start the live client's thread. It idles (one config look a second) unless live mode is on.
@@ -376,6 +404,7 @@ fn run(shared: &Shared) {
                     let detail = connected_detail(devices.len(), &held);
                     live.set(OpenRgbState::Connected, Some(detail), Some((devices, held)));
                     backoff = Duration::from_secs(1);
+                    dark_frames = 0;
                     changing = None;
                     conn = Some(c);
                 }
@@ -392,9 +421,21 @@ fn run(shared: &Shared) {
         let level = shared.level();
         let dark = level <= 0.0;
         // once faded out, send a few black frames and then idle (the devices hold the frame)
-        let sent = if !dark || dark_frames < 3 { send_frame(shared, client, driven, level) } else { Ok(()) };
-        dark_frames = if dark { dark_frames + 1 } else { 0 };
-        match sent.and_then(|()| client.poll()) {
+        let sent =
+            if !dark || dark_frames < DARK_FRAMES { send_frame(shared, client, driven, level) } else { Ok(false) };
+        let outcome = match sent {
+            Ok(sent_all) => {
+                dark_frames = next_dark_frames(dark_frames, dark, sent_all);
+                client.poll()
+            }
+            Err(e) => {
+                if !dark {
+                    dark_frames = 0;
+                }
+                Err(e)
+            }
+        };
+        match outcome {
             Ok(false) => {}
             // OpenRGB's device list changed: its indexes are stale, so start over
             Ok(true) => {
@@ -575,5 +616,111 @@ mod tests {
         assert_eq!(live.generation(), g + 1);
         let s = live.status();
         assert_eq!((s.state, s.devices.len(), s.held), (OpenRgbState::Connected, 5, held));
+    }
+
+    #[test]
+    fn dark_frames_only_advance_when_every_driven_device_is_placed() {
+        assert_eq!(next_dark_frames(0, true, false), 0);
+        assert_eq!(next_dark_frames(0, true, true), 1);
+        assert_eq!(next_dark_frames(2, true, false), 2);
+        assert_eq!(next_dark_frames(2, true, true), 3);
+        assert_eq!(next_dark_frames(3, false, false), 0);
+        assert_eq!(next_dark_frames(3, false, true), 0);
+    }
+
+    #[test]
+    fn send_frame_on_desk_reports_whether_every_device_was_placed() {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+        use std::sync::mpsc;
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let (tx, rx) = mpsc::channel();
+        let server = thread::spawn(move || {
+            let (mut s, _) = listener.accept().unwrap();
+            loop {
+                let mut h = [0u8; 16];
+                if s.read_exact(&mut h).is_err() {
+                    break;
+                }
+                let (dev, id, size) = uncoil_openrgb::header(&h).unwrap();
+                let mut payload = vec![0u8; size as usize];
+                if s.read_exact(&mut payload).is_err() {
+                    break;
+                }
+                match id {
+                    uncoil_openrgb::id::REQUEST_PROTOCOL_VERSION => {
+                        s.write_all(&uncoil_openrgb::packet(0, id, &5u32.to_le_bytes())).unwrap();
+                    }
+                    uncoil_openrgb::id::SET_CLIENT_NAME => {}
+                    uncoil_openrgb::id::UPDATE_LEDS => {
+                        tx.send((dev, payload)).unwrap();
+                    }
+                    other => panic!("unexpected packet {other}"),
+                }
+            }
+        });
+
+        let mut client = Client::connect(port, "uncoil-test", Duration::from_secs(2)).unwrap();
+        let status_a = OpenRgbDeviceStatus {
+            id: "openrgb:gpu".into(),
+            name: "GPU".into(),
+            leds: 1,
+            zones: vec![ExternalZone { name: "GPU".into(), kind: ZoneKind::Single, leds: 1, matrix: None }],
+        };
+        let status_b = OpenRgbDeviceStatus {
+            id: "openrgb:ram".into(),
+            name: "RAM".into(),
+            leds: 2,
+            zones: vec![ExternalZone { name: "RAM".into(), kind: ZoneKind::Linear, leds: 2, matrix: None }],
+        };
+        let def_a = status_a.def();
+        let def_b = status_b.def();
+        let mut driven = vec![
+            Driven {
+                index: 0,
+                id: status_a.id.clone(),
+                names: layout::external_led_names(&status_a.zones),
+                colors: 1,
+                last: vec![],
+                sent: None,
+            },
+            Driven {
+                index: 1,
+                id: status_b.id.clone(),
+                names: layout::external_led_names(&status_b.zones),
+                colors: 2,
+                last: vec![],
+                sent: None,
+            },
+        ];
+
+        let cfg = uncoil_core::config::Config::default();
+        let empty = layout::Desk::default();
+        let frame = cfg.effect.at_with(0.0, cfg.saturation, 0.0, &empty.inputs(&[], 0.0));
+        assert!(!send_frame_on_desk(&empty, &frame, &mut client, &mut driven).unwrap());
+        assert!(rx.try_recv().is_err());
+
+        let partial = layout::Desk::new(std::iter::once(&def_a), &cfg.desk, |id| id == def_a.id);
+        assert!(!send_frame_on_desk(&partial, &frame, &mut client, &mut driven).unwrap());
+        assert_eq!(
+            rx.recv_timeout(Duration::from_secs(1)).unwrap(),
+            (0, uncoil_openrgb::update_leds_payload(&[[0, 0, 0]]))
+        );
+        assert!(rx.try_recv().is_err());
+
+        let full = layout::Desk::new([&def_a, &def_b], &cfg.desk, |id| id == def_a.id || id == def_b.id);
+        assert!(send_frame_on_desk(&full, &frame, &mut client, &mut driven).unwrap());
+        assert_eq!(
+            rx.recv_timeout(Duration::from_secs(1)).unwrap(),
+            (1, uncoil_openrgb::update_leds_payload(&[[0, 0, 0], [0, 0, 0]]))
+        );
+        // Up to date within REFRESH: still returns true with no extra packets sent.
+        assert!(send_frame_on_desk(&full, &frame, &mut client, &mut driven).unwrap());
+        assert!(rx.try_recv().is_err());
+
+        drop(client);
+        server.join().unwrap();
     }
 }

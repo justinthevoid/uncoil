@@ -144,6 +144,18 @@ may change config and device-file formats; such changes are called out under **C
 - **Clearer log.** A crash is written to `uncoild.log` before the daemon stops, a device that can't be opened
   is logged once instead of every 5 seconds, and a damaged byte no longer stops the log from being trimmed.
 - **Control pipe:** a connection that could not get a thread no longer uses up one of the 8 client slots.
+- **OpenRGB SDK client and daemon hardening.** The client now caps zone counts (`MAX_ZONES = 256`), colour
+  counts (`MAX_LEDS`), and per-packet-id payload sizes; rejects unaligned or zero-dimension matrix maps;
+  guards `packet()` against `u32` length truncation; enforces total read deadlines across partial reads;
+  drains discarded packets into a fixed 4 KiB buffer and grows payloads incrementally in up to 64 KiB steps;
+  falls back to protocol version 0 only after a clean zero-byte timeout; verifies controller reply indices
+  and restarts `controllers()` up to 3 times on mid-scan `DEVICE_LIST_UPDATED` notices; and bounds `poll()`
+  to 64 packets and 50 ms while keeping partial headers in an internal buffer so half-header EOF surfaces
+  promptly. In `uncoild`, live OpenRGB re-checks `OpenRGB.json` when its timestamp or size changes so
+  first-run detectors matching exclusions or running owners get disabled once, resets `dark_frames` on
+  reconnect and skips incrementing it while any driven device is unplaced, reads `openrgb::ours()` directly
+  for the startup conflict scan, and runs `-Elevated` OpenRGB through a single coordinator thread so
+  `openrgb.mode` hot-reloads without overlapping OpenRGB instances.
 
 ### Changed
 

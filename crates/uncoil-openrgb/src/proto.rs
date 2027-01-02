@@ -6,6 +6,9 @@
 use crate::{bad, MAX_LEDS};
 use std::io;
 
+/// Zones per controller; a controller with more is refused before allocating.
+pub const MAX_ZONES: usize = 256;
+
 /// An OpenRGB controller (one device as OpenRGB lists it).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Controller {
@@ -108,14 +111,17 @@ fn zone(r: &mut Reader, version: u32) -> io::Result<Zone> {
     }
     let matrix_len = r.u16()? as usize;
     let matrix = if matrix_len >= 8 {
+        if (matrix_len - 8) % 4 != 0 {
+            return Err(bad(format!("zone {name:?}: matrix map has unaligned length {matrix_len}")));
+        }
         let height = r.u32()?;
         let width = r.u32()?;
         let cells = (matrix_len - 8) / 4;
-        if (height as usize).saturating_mul(width as usize) != cells || cells > MAX_LEDS {
+        if height == 0 || width == 0 || (height as usize).checked_mul(width as usize) != Some(cells) || cells > MAX_LEDS
+        {
             return Err(bad(format!("zone {name:?}: matrix map does not match its size")));
         }
         let map = (0..cells).map(|_| r.u32()).collect::<io::Result<Vec<u32>>>()?;
-        r.skip(matrix_len - 8 - 4 * cells)?;
         Some(Matrix { height, width, map })
     } else {
         r.skip(matrix_len)?;
@@ -148,7 +154,14 @@ pub fn parse_controller(data: &[u8], version: u32) -> io::Result<Controller> {
     for _ in 0..modes {
         skip_mode(&mut r, version)?;
     }
-    let zones = (0..r.u16()?).map(|_| zone(&mut r, version)).collect::<io::Result<Vec<Zone>>>()?;
+    let zones_count = r.u16()? as usize;
+    if zones_count > MAX_ZONES {
+        return Err(bad(format!("{name:?} reports {zones_count} zones, more than uncoil drives")));
+    }
+    let mut zones = Vec::with_capacity(zones_count);
+    for _ in 0..zones_count {
+        zones.push(zone(&mut r, version)?);
+    }
     // the zones' LEDs are the controller's LEDs, so their total gets the same cap
     let total = zones.iter().try_fold(0u32, |sum, z| sum.checked_add(z.leds)).filter(|&t| t as usize <= MAX_LEDS);
     if total.is_none() {
@@ -164,6 +177,9 @@ pub fn parse_controller(data: &[u8], version: u32) -> io::Result<Controller> {
         r.skip(4)?; // value
     }
     let colors = r.u16()? as usize;
+    if colors > MAX_LEDS {
+        return Err(bad(format!("{name:?} reports {colors} colours, more than uncoil drives")));
+    }
     r.skip(4 * colors)?;
     let mut flags = 0;
     if version >= 5 {

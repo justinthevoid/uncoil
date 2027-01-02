@@ -33,10 +33,10 @@ use std::collections::{HashMap, HashSet};
 use std::ffi::CString;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc::RecvTimeoutError;
-use std::sync::{Arc, Mutex, RwLock};
+use std::sync::{mpsc, Arc, Mutex, RwLock};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
-use uncoil_core::config::{Config, DeviceStatus, Status, UnknownDevice};
+use uncoil_core::config::{Config, DeviceStatus, OpenRgbDevice, OpenRgbLive, OpenRgbMode, Status, UnknownDevice};
 use uncoil_core::device::{self, DeviceDef};
 use uncoil_core::features::hw_effect::{HwEffect, Storage};
 use uncoil_core::ipc;
@@ -233,27 +233,18 @@ fn main() -> Result<()> {
         Some(Ok(())) => log::line("elevated: junctions made by non-administrators are not followed"),
         None => {}
     }
-    match config.openrgb_mode() {
-        uncoil_core::config::OpenRgbMode::Off => {}
-        _ if cfg!(target_os = "macos") => log::line("OpenRGB integration is unavailable on macOS"),
-        _ if !elevated => log::line(
-            "OpenRGB: the hand-off or server is left to the elevated uncoil-openrgb task (install-task.ps1 -OpenRgb)",
-        ),
-        uncoil_core::config::OpenRgbMode::Hardware => {
-            let cfg = config.clone();
-            thread::spawn(move || match openrgb::hand_off(&cfg) {
-                Ok(s) => log::line(&s),
-                Err(e) => log::line(&format!("OpenRGB hand-off: {e}")),
-            });
+    let openrgb_tx = if elevated && !cfg!(target_os = "macos") {
+        Some(spawn_elevated_openrgb(config.clone()))
+    } else {
+        match config.openrgb_mode() {
+            OpenRgbMode::Off => {}
+            _ if cfg!(target_os = "macos") => log::line("OpenRGB integration is unavailable on macOS"),
+            _ => log::line(
+                "OpenRGB: the hand-off or server is left to the elevated uncoil-openrgb task (install-task.ps1 -OpenRgb)",
+            ),
         }
-        uncoil_core::config::OpenRgbMode::Live => {
-            let cfg = config.clone();
-            thread::spawn(move || match openrgb::serve(&cfg) {
-                Ok(()) => log::line("OpenRGB's SDK server ended"),
-                Err(e) => log::line(&format!("OpenRGB server: {e}")),
-            });
-        }
-    }
+        None
+    };
     display::spawn_watcher();
     if let uncoil_hid::guard::Opened::Without(why) = uncoil_hid::guard::razer().opened() {
         log::line(&format!("Razer device lock unavailable ({why}); running without it"));
@@ -345,6 +336,9 @@ fn main() -> Result<()> {
             match Config::reload() {
                 Ok(cfg) => {
                     base = cfg;
+                    if let Some(tx) = &openrgb_tx {
+                        let _ = tx.send(base.clone());
+                    }
                     shared.show(&base, front.program());
                     let cfg = shared.config();
                     shared.rearrange(&defs);
@@ -434,7 +428,7 @@ fn main() -> Result<()> {
         if last_conflict_scan.is_none_or(|t| now.duration_since(t) >= CONFLICT_SCAN) {
             last_conflict_scan = Some(now);
             // other programs driving the same devices (uncoil's own OpenRGB server does not count)
-            let ours = shared.status.lock().unwrap().openrgb.ours;
+            let ours = openrgb::ours();
             let found = conflicts::scan(ours);
             for l in seen_conflicts.update(&found) {
                 log::line(&l);
@@ -858,4 +852,187 @@ fn mtime(p: &std::path::Path) -> Option<SystemTime> {
 
 fn unix_now() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+}
+
+#[derive(PartialEq)]
+enum OpenRgbKey {
+    Off,
+    Hardware(Vec<OpenRgbDevice>),
+    Live(OpenRgbLive),
+}
+
+impl OpenRgbKey {
+    fn from_config(cfg: &Config) -> Self {
+        match cfg.openrgb_mode() {
+            OpenRgbMode::Off => Self::Off,
+            OpenRgbMode::Hardware => Self::Hardware(cfg.openrgb.devices.clone()),
+            OpenRgbMode::Live => Self::Live(cfg.openrgb_live()),
+        }
+    }
+}
+
+fn run_elevated_openrgb(rx: mpsc::Receiver<Config>, mut hand_off: impl FnMut(&Config), mut serve: impl FnMut(&Config)) {
+    let mut last_key: Option<OpenRgbKey> = None;
+    let mut pending: Option<Config> = None;
+    loop {
+        let mut cfg = match pending.take() {
+            Some(c) => c,
+            None => match rx.recv() {
+                Ok(c) => c,
+                Err(_) => return,
+            },
+        };
+        let mut saw_change = last_key.as_ref() != Some(&OpenRgbKey::from_config(&cfg));
+        while let Ok(next) = rx.try_recv() {
+            if last_key.as_ref() != Some(&OpenRgbKey::from_config(&next)) {
+                saw_change = true;
+            }
+            cfg = next;
+        }
+        if !saw_change {
+            continue;
+        }
+        last_key = Some(OpenRgbKey::from_config(&cfg));
+        match cfg.openrgb_mode() {
+            OpenRgbMode::Off => {}
+            OpenRgbMode::Hardware => hand_off(&cfg),
+            OpenRgbMode::Live => {
+                serve(&cfg);
+                if let Ok(next) = rx.try_recv() {
+                    pending = Some(next);
+                }
+            }
+        }
+    }
+}
+
+fn spawn_elevated_openrgb(initial: Config) -> mpsc::Sender<Config> {
+    let (tx, rx) = mpsc::channel();
+    let _ = tx.send(initial);
+    let _ = thread::Builder::new().name("openrgb-elevated".into()).spawn(move || {
+        run_elevated_openrgb(
+            rx,
+            |cfg| match openrgb::hand_off(cfg) {
+                Ok(s) => log::line(&s),
+                Err(e) => log::line(&format!("OpenRGB hand-off: {e}")),
+            },
+            |cfg| match openrgb::serve(cfg) {
+                Ok(()) => log::line("OpenRGB's SDK server ended"),
+                Err(e) => log::line(&format!("OpenRGB server: {e}")),
+            },
+        );
+    });
+    tx
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn cfg_mode(mode: OpenRgbMode) -> Config {
+        let mut cfg = Config::default();
+        cfg.openrgb.mode = Some(mode);
+        cfg
+    }
+
+    #[test]
+    fn elevated_openrgb_hot_reloads_without_overlapping() {
+        let (tx, rx) = mpsc::channel();
+        let events = Arc::new(Mutex::new(Vec::<&'static str>::new()));
+        let active = Arc::new(AtomicU32::new(0));
+        let max_active = Arc::new(AtomicU32::new(0));
+
+        let ev = events.clone();
+        let act = active.clone();
+        let max = max_active.clone();
+        let mut tx_live = Some(tx.clone());
+        let worker = thread::spawn(move || {
+            let mut live_runs = 0u32;
+            run_elevated_openrgb(
+                rx,
+                |_cfg| {
+                    let cur = act.fetch_add(1, Ordering::SeqCst) + 1;
+                    max.fetch_max(cur, Ordering::SeqCst);
+                    ev.lock().unwrap().push("handoff");
+                    act.fetch_sub(1, Ordering::SeqCst);
+                },
+                |_cfg| {
+                    let cur = act.fetch_add(1, Ordering::SeqCst) + 1;
+                    max.fetch_max(cur, Ordering::SeqCst);
+                    live_runs += 1;
+                    ev.lock().unwrap().push("serve-start");
+                    if live_runs == 1 {
+                        // Queue Off -> Live while the first server is exiting.
+                        let sender = tx_live.as_ref().unwrap();
+                        sender.send(cfg_mode(OpenRgbMode::Off)).unwrap();
+                        sender.send(cfg_mode(OpenRgbMode::Live)).unwrap();
+                    } else if live_runs == 2 {
+                        // Queue Hardware transition while the second server is exiting, then drop the sender so
+                        // `run_elevated_openrgb` exits once it processes Hardware.
+                        if let Some(sender) = tx_live.take() {
+                            sender.send(cfg_mode(OpenRgbMode::Hardware)).unwrap();
+                        }
+                    }
+                    ev.lock().unwrap().push("serve-end");
+                    act.fetch_sub(1, Ordering::SeqCst);
+                },
+            );
+        });
+
+        // Startup Off -> no actions; then Live queues Off -> Live and Hardware without overlapping.
+        tx.send(cfg_mode(OpenRgbMode::Off)).unwrap();
+        tx.send(cfg_mode(OpenRgbMode::Live)).unwrap();
+        drop(tx);
+        worker.join().unwrap();
+
+        assert_eq!(max_active.load(Ordering::SeqCst), 1);
+        assert_eq!(*events.lock().unwrap(), vec!["serve-start", "serve-end", "serve-start", "serve-end", "handoff"]);
+    }
+
+    #[test]
+    fn elevated_openrgb_ignores_unrelated_reloads() {
+        let (tx, rx) = mpsc::channel();
+        let mut handoffs = 0usize;
+        let mut serves = 0usize;
+
+        tx.send(cfg_mode(OpenRgbMode::Hardware)).unwrap();
+        let mut hw_bright = cfg_mode(OpenRgbMode::Hardware);
+        hw_bright.brightness = 0.25;
+        tx.send(hw_bright).unwrap();
+        tx.send(cfg_mode(OpenRgbMode::Live)).unwrap();
+        let mut live_bright = cfg_mode(OpenRgbMode::Live);
+        live_bright.brightness = 0.25;
+        tx.send(live_bright).unwrap();
+        drop(tx);
+
+        run_elevated_openrgb(rx, |_| handoffs += 1, |_| serves += 1);
+        assert_eq!((handoffs, serves), (0, 1));
+
+        // Now step one reload at a time so each unrelated reload is checked against last_key.
+        let (tx, rx) = mpsc::channel();
+        let mut handoffs = 0usize;
+        let mut serves = 0usize;
+        let worker = thread::spawn(move || {
+            run_elevated_openrgb(rx, |_| handoffs += 1, |_| serves += 1);
+            (handoffs, serves)
+        });
+        tx.send(cfg_mode(OpenRgbMode::Hardware)).unwrap();
+        thread::sleep(Duration::from_millis(20));
+        let mut hw2 = cfg_mode(OpenRgbMode::Hardware);
+        hw2.brightness = 0.4;
+        tx.send(hw2).unwrap();
+        thread::sleep(Duration::from_millis(20));
+        tx.send(cfg_mode(OpenRgbMode::Live)).unwrap();
+        thread::sleep(Duration::from_millis(20));
+        let mut live2 = cfg_mode(OpenRgbMode::Live);
+        live2.brightness = 0.4;
+        tx.send(live2).unwrap();
+        thread::sleep(Duration::from_millis(20));
+        tx.send(cfg_mode(OpenRgbMode::Off)).unwrap();
+        thread::sleep(Duration::from_millis(20));
+        tx.send(cfg_mode(OpenRgbMode::Live)).unwrap();
+        drop(tx);
+
+        assert_eq!(worker.join().unwrap(), (1, 2));
+    }
 }
